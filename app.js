@@ -351,14 +351,32 @@
   }
 
   async function sendPushForLetter(letterId) {
-    const { data, error } = await supabase.functions.invoke("send-letter-notification", {
-      body: { letter_id: letterId }
-    });
-    if (error) throw error;
-    if (data?.status === "failed" || data?.error) {
-      throw new Error(data.error || `Estado ${data?.status || "desconocido"}`);
+    const response = await fetch(
+      `${config.supabaseUrl}/functions/v1/send-letter-notification`,
+      {
+        method: "POST",
+        headers: {
+          apikey: config.supabaseKey,
+          Authorization: `Bearer ${config.supabaseKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ letter_id: letterId })
+      }
+    );
+    const raw = await response.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = { error: raw || "respuesta no JSON" };
     }
-    return data || {};
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${data.error || data.message || raw}`);
+    }
+    if (data.status === "failed" || data.error) {
+      throw new Error(data.error || `Estado ${data.status || "desconocido"}`);
+    }
+    return data;
   }
 
   async function saveLetter(publishNow) {
