@@ -72,7 +72,6 @@
     els.contentCount = $("#content-count");
     els.saveLetter = $("#save-letter");
     els.publishNow = $("#publish-now");
-    els.retryNotification = $("#retry-notification");
     els.deleteLetter = $("#delete-letter");
     els.editorError = $("#editor-error");
     els.editorStatus = $("#editor-status");
@@ -83,8 +82,6 @@
     els.previewSubject = $("#preview-subject");
     els.previewContent = $("#preview-content");
     els.previewMeta = $("#preview-meta");
-    els.attemptsCard = $("#attempts-card");
-    els.attemptsList = $("#attempts-list");
     els.devicesList = $("#devices-list");
     els.devicesEmpty = $("#devices-empty");
     els.refreshDevices = $("#refresh-devices");
@@ -106,7 +103,6 @@
       void saveLetter(false);
     });
     els.publishNow.addEventListener("click", () => void saveLetter(true));
-    els.retryNotification.addEventListener("click", () => void sendNotification(editingId, true));
     els.deleteLetter.addEventListener("click", () => void deleteLetter());
     els.fieldStatus.addEventListener("change", updateScheduleVisibility);
     els.fieldContent.addEventListener("input", () => {
@@ -134,9 +130,6 @@
       removeExistingAudio = true;
       void refreshMediaPreview();
     });
-    els.attemptsList.addEventListener("click", (event) => {
-      if (event.target.closest("[data-retry]")) void sendNotification(editingId, true);
-    });
   }
 
   // ---------------------------------------------------------
@@ -163,8 +156,7 @@
       .from("secret_letters")
       .select(
         "id,notification_title,subject,content,image_path,audio_path,status," +
-          "created_at,updated_at,published_at,scheduled_at,notification_status," +
-          "notification_sent_at,notification_error,recipient_id,created_by"
+          "created_at,updated_at,published_at,scheduled_at,recipient_id,created_by"
       )
       .order("created_at", { ascending: false });
 
@@ -197,14 +189,12 @@
 
   function letterCardHtml(letter) {
     const status = letter.status || "draft";
-    const notif = letter.notification_status || "pending";
     const reads = readCounts.get(letter.id) || 0;
     const date = letter.published_at || letter.scheduled_at || letter.created_at;
     return `
       <article class="letter-card is-${escapeAttr(status)}" data-letter-id="${escapeAttr(letter.id)}" tabindex="0">
         <div class="row">
           <span class="badge badge-${escapeAttr(status)}">${escapeHtml(statusLabel(status))}</span>
-          <span class="badge badge-${escapeAttr(notif)}">${escapeHtml(notificationLabel(notif))}</span>
           ${reads ? `<span class="badge">${reads} leída${reads === 1 ? "" : "s"}</span>` : ""}
         </div>
         <h3>${escapeHtml(letter.notification_title || "Sin título")}</h3>
@@ -249,14 +239,9 @@
     els.editorError.classList.add("hidden");
     els.editorError.textContent = "";
     els.deleteLetter.classList.toggle("hidden", !letter);
-    els.retryNotification.classList.toggle("hidden", !letter || letter.notification_status === "sent");
     els.editorStatus.textContent = letter
-      ? `Creada ${formatDate(letter.created_at)} · Notificación: ${notificationLabel(letter.notification_status)}` +
-        (letter.notification_error ? ` · ${letter.notification_error}` : "")
+      ? `Creada ${formatDate(letter.created_at)} · Estado: ${statusLabel(letter.status)}`
       : "Se va a guardar como borrador hasta que la publiques.";
-    els.attemptsCard.classList.toggle("hidden", !letter);
-    if (letter) void loadAttempts(letter.id);
-    else els.attemptsList.innerHTML = "";
     switchTab("editor");
   }
 
@@ -365,6 +350,17 @@
     return data.signedUrl;
   }
 
+  async function sendPushForLetter(letterId) {
+    const { data, error } = await supabase.functions.invoke("send-letter-notification", {
+      body: { letter_id: letterId }
+    });
+    if (error) throw error;
+    if (data?.status === "failed" || data?.error) {
+      throw new Error(data.error || `Estado ${data?.status || "desconocido"}`);
+    }
+    return data || {};
+  }
+
   async function saveLetter(publishNow) {
     clearEditorError();
 
@@ -393,7 +389,7 @@
     if (imageFile && imageFile.size > MAX_IMAGE_BYTES) return editorError("La imagen supera los 12 MB.");
     if (audioFile && audioFile.size > MAX_AUDIO_BYTES) return editorError("El audio supera los 24 MB.");
 
-    const id = editingId || crypto.randomUUID();
+    const id = editingId || newId();
     const bucket = config.lettersBucket || "letters";
     const previousImagePath = currentLetter?.image_path || null;
     const previousAudioPath = currentLetter?.audio_path || null;
@@ -429,21 +425,10 @@
 
       if (status === "published") {
         payload.published_at = currentLetter?.published_at || new Date().toISOString();
-        if (currentLetter?.status !== "published") {
-          payload.notification_status = "pending";
-          payload.notification_error = null;
-          payload.notification_sent_at = null;
-        }
       } else if (status === "scheduled") {
         payload.published_at = null;
-        payload.notification_status = "pending";
-        payload.notification_error = null;
-        payload.notification_sent_at = null;
       } else if (status === "draft") {
         payload.published_at = null;
-        payload.notification_status = "pending";
-        payload.notification_error = null;
-        payload.notification_sent_at = null;
       } else if (status === "archived") {
         payload.published_at = currentLetter?.published_at || null;
         payload.scheduled_at = null;
@@ -480,21 +465,31 @@
       els.letterId.value = editingId;
       els.editorTitle.textContent = "Editar carta";
       els.deleteLetter.classList.remove("hidden");
-      els.retryNotification.classList.toggle("hidden", currentLetter.notification_status === "sent");
       els.fieldImage.value = "";
       els.fieldAudio.value = "";
       await refreshMediaPreview();
       await loadLetters();
-      await loadAttempts(editingId);
-      showToast("Carta guardada.");
       updatePreview();
 
-      if (publishNow) {
-        await sendNotification(editingId, false);
+      if (status === "published") {
+        try {
+          const push = await sendPushForLetter(result.data.id);
+          const suffix =
+            push.status === "sent"
+              ? " · aviso push enviado"
+              : push.status === "already_sent"
+                ? " · aviso ya enviado"
+                : ` · aviso: ${push.status || "desconocido"}`;
+          showToast(`Carta publicada${suffix}.`);
+          els.editorStatus.textContent = `Publicada ${formatDate(currentLetter.published_at)}${suffix}.`;
+        } catch (error) {
+          const detail = error?.message || String(error);
+          showToast(`Carta publicada, pero falló el aviso push: ${detail}`, true);
+          els.editorStatus.textContent = `Publicada ${formatDate(currentLetter.published_at)} · error en push: ${detail}`;
+        }
       } else {
-        els.editorStatus.textContent =
-          `Guardada ${formatDate(new Date().toISOString())} · Notificación: ` +
-          notificationLabel(currentLetter.notification_status);
+        showToast("Carta guardada.");
+        els.editorStatus.textContent = `Guardada ${formatDate(new Date().toISOString())} · Estado: ${statusLabel(currentLetter.status)}`;
       }
     } catch (error) {
       editorError(error?.message || "No pudimos guardar la carta.");
@@ -535,22 +530,37 @@
 
   async function processDueLetters() {
     els.processDueBtn.disabled = true;
-    const fnName = config.sendFunctionName || "send-letter-notification";
     try {
-      const { data, error } = await supabase.functions.invoke(fnName, {
-        body: { mode: "process_due" }
-      });
+      const { data, error } = await supabase.rpc("publish_due_letters");
       if (error) {
-        const detail = await readFunctionError(error);
-        showToast(`No se pudieron revisar las programadas: ${detail}`, true);
+        if (isPermissionError(error)) {
+          els.setupBanner.classList.remove("hidden");
+          els.setupBannerText.textContent =
+            "Falta permiso para publicar programadas: aplicá supabase/secret_letters_sin_firebase.sql en el SQL Editor.";
+          showToast("Supabase todavía no permite publicar las cartas programadas.", true);
+          return;
+        }
+        handleDataError(error, "No pudimos publicar las cartas programadas.");
         return;
       }
-      const processed = Array.isArray(data?.processed) ? data.processed : [];
-      if (!processed.length) {
-        showToast("No hay cartas programadas vencidas por ahora.");
+      const published = Array.isArray(data) ? data : [];
+      if (published.length) {
+        let notified = 0;
+        for (const id of published) {
+          try {
+            await sendPushForLetter(id);
+            notified += 1;
+          } catch (error) {
+            showToast(`No se pudo avisar la carta ${id}: ${error?.message || error}`, true);
+          }
+        }
+        showToast(
+          notified
+            ? `Se publicaron ${published.length} carta(s) y se enviaron ${notified} aviso(s) push.`
+            : `Se publicaron ${published.length} carta(s), pero no se pudo enviar el aviso push.`
+        );
       } else {
-        const sent = processed.filter((p) => p.status === "sent").length;
-        showToast(`Se procesaron ${processed.length} carta(s) programada(s) (${sent} notificada(s)).`);
+        showToast("No hay cartas programadas vencidas por ahora.");
       }
       await loadLetters();
     } catch (error) {
@@ -558,74 +568,6 @@
     } finally {
       els.processDueBtn.disabled = false;
     }
-  }
-
-  async function sendNotification(letterId, manualRetry) {
-    if (!letterId) return;
-    els.retryNotification.disabled = true;
-    const fnName = config.sendFunctionName || "send-letter-notification";
-    try {
-      const { data, error } = await supabase.functions.invoke(fnName, {
-        body: { letter_id: letterId }
-      });
-
-      if (error) {
-        const detail = await readFunctionError(error);
-        showToast(
-          `No se pudo enviar la notificación: ${detail}. Revisá que la Edge Function "${fnName}" esté desplegada.`,
-          true
-        );
-        return;
-      }
-
-      const status = data?.status || data?.result?.status || "ok";
-      if (status === "sent" || status === "already_sent") {
-        showToast(status === "already_sent" ? "La carta ya estaba notificada." : "Notificación enviada.");
-      } else if (status === "in_progress") {
-        showToast("Ya hay un envío en curso. Esperá unos segundos.");
-      } else if (status === "failed") {
-        showToast("El envío falló: " + (data?.error || "revisá el historial."), true);
-      } else if (status === "no_recipients") {
-        showToast("No hay dispositivos aprobados con token FCM. Aprobá un dispositivo primero.", true);
-      } else if (status === "skipped") {
-        showToast("La carta no está publicada; no se envió notificación.");
-      } else {
-        showToast("Respuesta de la función: " + status);
-      }
-    } catch (error) {
-      showToast("No pudimos llamar a la Edge Function: " + (error?.message || error), true);
-    } finally {
-      els.retryNotification.disabled = false;
-      await loadLetters();
-      if (editingId) {
-        const fresh = letters.find((item) => item.id === editingId);
-        if (fresh) currentLetter = fresh;
-        await loadAttempts(editingId);
-        if (fresh) {
-          els.editorStatus.textContent =
-            `Notificación: ${notificationLabel(fresh.notification_status)}` +
-            (fresh.notification_error ? ` · ${fresh.notification_error}` : "");
-          els.retryNotification.classList.toggle("hidden", fresh.notification_status === "sent");
-        }
-      }
-      if (manualRetry) showToast("Estado actualizado.");
-    }
-  }
-
-  async function readFunctionError(error) {
-    try {
-      if (error.context && typeof error.context.json === "function") {
-        const body = await error.context.json();
-        return body.error || body.message || error.message;
-      }
-      if (error.context && typeof error.context.text === "function") {
-        const text = await error.context.text();
-        return text || error.message;
-      }
-    } catch (_) {
-      // Ignorar y usar el mensaje genérico.
-    }
-    return error.message || "error desconocido";
   }
 
   async function deleteLetter() {
@@ -645,39 +587,6 @@
     currentLetter = null;
     await loadLetters();
     switchTab("letters");
-  }
-
-  async function loadAttempts(letterId) {
-    const { data, error } = await supabase
-      .from("secret_letter_attempts")
-      .select("id,attempt_number,status,fcm_message_id,error_code,error_message,created_at,finished_at")
-      .eq("letter_id", letterId)
-      .order("created_at", { ascending: false });
-    if (error) {
-      if (!isMissingSchema(error)) {
-        els.attemptsList.innerHTML = `<p class="tiny muted">No pudimos cargar el historial: ${escapeHtml(error.message)}</p>`;
-      }
-      return;
-    }
-    if (!data?.length) {
-      els.attemptsList.innerHTML = `<p class="tiny muted">Todavía no hay intentos de notificación.</p>`;
-      return;
-    }
-    els.attemptsList.innerHTML = data.map(attemptRowHtml).join("");
-  }
-
-  function attemptRowHtml(attempt) {
-    return `
-      <div class="attempt-row">
-        <div class="attempt-head">
-          <span class="badge badge-${escapeAttr(attempt.status)}">${escapeHtml(notificationLabel(attempt.status))}</span>
-          <span class="tiny muted">Intento ${escapeHtml(String(attempt.attempt_number))} · ${escapeHtml(formatDate(attempt.created_at))}</span>
-        </div>
-        ${attempt.fcm_message_id ? `<div class="tiny muted">FCM: ${escapeHtml(attempt.fcm_message_id)}</div>` : ""}
-        ${attempt.error_message ? `<div class="error">${escapeHtml(attempt.error_message)}</div>` : ""}
-        ${attempt.status === "failed" ? `<button class="btn btn-ghost btn-mini" type="button" data-retry>Reintentar</button>` : ""}
-      </div>
-    `;
   }
 
   // ---------------------------------------------------------
@@ -733,10 +642,10 @@
     if (!button) return;
     button.disabled = true;
     const approved = button.dataset.approved === "true";
-    const { error } = await supabase.rpc("approve_recipient_device", {
-      p_device_id: button.dataset.deviceId,
-      p_approved: approved
-    });
+    const { error } = await supabase
+      .from("recipient_devices")
+      .update({ approved })
+      .eq("id", button.dataset.deviceId);
     button.disabled = false;
     if (error) {
       handleDataError(error, "No pudimos actualizar el dispositivo.");
@@ -753,7 +662,6 @@
     els.saveLetter.disabled = busy;
     els.publishNow.disabled = busy;
     els.deleteLetter.disabled = busy;
-    els.retryNotification.disabled = busy;
     if (busy && label) {
       els.saveLetter.dataset.original = els.saveLetter.textContent;
       els.saveLetter.textContent = label;
@@ -778,11 +686,30 @@
     if (isMissingSchema(error)) {
       els.setupBanner.classList.remove("hidden");
       els.setupBannerText.textContent =
-        "Aplicá supabase/secret_letters.sql en el SQL Editor.";
+        "Aplicá supabase/secret_letters.sql y supabase/secret_letters_open_panel.sql en el SQL Editor.";
       showToast("Falta aplicar el esquema de cartas en Supabase.", true);
       return;
     }
+    if (isPermissionError(error)) {
+      els.setupBanner.classList.remove("hidden");
+      els.setupBannerText.textContent =
+        "El panel no tiene permisos: aplicá supabase/secret_letters_open_panel.sql en el SQL Editor.";
+      showToast("Supabase rechazó la operación por permisos (RLS). Falta el script del panel abierto.", true);
+      return;
+    }
     showToast(fallback + " " + (error?.message || ""), true);
+  }
+
+  function isPermissionError(error) {
+    const code = String(error?.code || "");
+    const message = String(error?.message || "");
+    return (
+      code === "42501" ||
+      /row-level security/i.test(message) ||
+      /permission denied/i.test(message) ||
+      /new row violates/i.test(message) ||
+      /not authorized/i.test(message)
+    );
   }
 
   function isMissingSchema(error) {
@@ -814,16 +741,6 @@
     }[status] || status || "Borrador";
   }
 
-  function notificationLabel(status) {
-    return {
-      pending: "Sin enviar",
-      sending: "Enviando",
-      sent: "Enviada",
-      failed: "Falló",
-      skipped: "Omitida"
-    }[status] || status || "Sin enviar";
-  }
-
   function formatDate(value) {
     if (!value) return "—";
     const date = new Date(value);
@@ -840,6 +757,16 @@
     if (Number.isNaN(date.getTime())) return "";
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
     return local.toISOString().slice(0, 16);
+  }
+
+  function newId() {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    // Fallback para contextos no seguros (file://, http sin localhost).
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+      const value = (Math.random() * 16) | 0;
+      const digit = char === "x" ? value : (value & 0x3) | 0x8;
+      return digit.toString(16);
+    });
   }
 
   function shortId(id) {
