@@ -1,8 +1,7 @@
 window.CACHETONCITA_CONFIG = {
   supabaseUrl: "https://wakkbjwdbxbtqomjoucj.supabase.co",
   supabaseKey: "sb_publishable_g0diSUrWDHFN4l9iEyf9eg_sobeAm7s",
-  lettersBucket: "letters",
-  sendFunctionName: "send-letter-notification"
+  lettersBucket: "letters"
 };
 
 // Si el panel te pide credenciales pero no las recordás, primero verificá

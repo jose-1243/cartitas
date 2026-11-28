@@ -3,6 +3,5 @@
 window.CACHETONCITA_CONFIG = {
   supabaseUrl: "https://TU-PROYECTO.supabase.co",
   supabaseKey: "TU_PUBLISHABLE_KEY",
-  lettersBucket: "letters",
-  sendFunctionName: "send-letter-notification"
+  lettersBucket: "letters"
 };

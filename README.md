@@ -1,7 +1,8 @@
 # Panel web · Cartas secretas
 
 Panel privado, estático (HTML/CSS/JS, sin build step) para escribir cartas, programarlas,
-publicarlas, aprobar dispositivos y revisar el historial de notificaciones.
+publicarlas y aprobar dispositivos. **No usa Firebase ni Edge Functions**: los avisos los
+muestra la app Android localmente cuando sincroniza el buzón.
 
 ## 1. Preparar Supabase
 
@@ -15,7 +16,11 @@ publicarlas, aprobar dispositivos y revisar el historial de notificaciones.
    > ⚠️ Con estas políticas, cualquiera que tenga la URL del panel y la publishable key
    > puede leer, editar y borrar las cartas. No lo uses si el buzón debe ser privado.
 
-4. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
+4. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters_sin_firebase.sql`](../supabase/secret_letters_sin_firebase.sql).
+   Le da permiso al panel para publicar las cartas programadas vencidas
+   (`publish_due_letters()`), sin Edge Function.
+
+5. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
 
 ## 2. Configurar el panel
 
@@ -29,13 +34,12 @@ Editá `web/config.js`:
 window.CACHETONCITA_CONFIG = {
   supabaseUrl: "https://<proyecto>.supabase.co",
   supabaseKey: "<publishable key>",
-  lettersBucket: "letters",
-  sendFunctionName: "send-letter-notification"
+  lettersBucket: "letters"
 };
 ```
 
 `web/config.js` está en `.gitignore`. La publishable key es pública: la seguridad real
-está en RLS y en la Edge Function. **Nunca** pongas la `service_role` acá.
+está en RLS. **Nunca** pongas la `service_role` acá.
 
 ## 3. Servir el panel
 
@@ -63,36 +67,58 @@ versión anterior), hacé una recarga forzada (Ctrl+Shift+R) y, si está publica
 
 1. **Dispositivos**: abrí la app Android con conexión; va a registrarse como pendiente.
    Aprobá el teléfono desde el panel.
-2. **Nueva carta**: escribí título de notificación, asunto y contenido. Podés adjuntar
-   una imagen (máx. 12 MB) y un audio (máx. 24 MB).
-3. **Guardar** deja la carta en el estado elegido. **Publicar y notificar** la publica y
-   llama a la Edge Function.
-4. Las cartas **programadas** se publican cuando `publish_due_letters()` las encuentra
-   vencidas (ver programación abajo). El envío de la notificación lo hace el despachador.
-5. **Historial** muestra cada intento de FCM. Si falló, **Reintentar notificación** crea
-   un intento nuevo; el Edge Function es idempotente y nunca marca dos `sent`.
+2. **Nueva carta**: escribí título, asunto y contenido. Podés adjuntar una imagen
+   (máx. 12 MB) y un audio (máx. 24 MB).
+3. **Guardar** deja la carta en el estado elegido. **Publicar** la deja visible en el
+   buzón: la app la ve en la próxima sincronización (cada 15 minutos) y muestra el aviso
+   en el celular.
+4. Las cartas **programadas** se publican solas cuando `publish_due_letters()` las
+   encuentra vencidas (ver programación abajo) o al tocar **Revisar programadas**.
+5. El panel ya no muestra historial de envíos: no hay push que rastrear.
 
-## 5. Edge Function
+## 5. Cómo llega el aviso al celular
 
-Desplegá `supabase/functions/send-letter-notification` y configurá sus secretos. Ver
-[`../docs/CARTAS_SECRETAS.md`](../docs/CARTAS_SECRETAS.md). El panel invoca la función
-con la anon key (no hay sesión) y la función acepta tanto la anon key como un JWT de
-administradora. Requiere redesplegar la función para aplicar ese cambio.
+Sin Firebase no hay push. La app Android corre `LettersSyncWorker` con WorkManager cada
+15 minutos: descarga las cartas publicadas, guarda las nuevas y lanza una notificación
+local (`LetterNotificationHelper`) con título y asunto. Al abrir la app también se
+sincroniza al instante.
+
+Consecuencias prácticas:
+
+- El aviso puede demorar hasta 15 minutos (Android además puede agrupar el trabajo).
+- El aviso llega aunque la app esté cerrada, siempre que el sistema no la haya limitado.
+- Hace falta el permiso de notificaciones (la app lo pide; en Android 13+ es obligatorio).
+- La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
+
+`supabase/functions/send-letter-notification` y la tabla `secret_letter_attempts` quedan
+en el repo por si algún día se suma push, pero el panel no las usa.
 
 ## 6. Programación automática
 
-La opción más simple es `pg_cron` + `pg_net` llamando a la Edge Function cada minuto.
-La función puede publicar las cartas vencidas y enviar la notificación. También podés
-programar solo `publish_due_letters()` y dejar que el panel envíe a mano. Ver la guía.
+En **Database → Extensions** habilitá `pg_cron` y después, en el SQL Editor:
+
+```sql
+select cron.schedule(
+  'publish-due-secret-letters',
+  '* * * * *',
+  $$select public.publish_due_letters();$$
+);
+```
+
+No hace falta `pg_net` ni ninguna función HTTP. Para revisar:
+
+```sql
+select jobid, jobname, schedule, active from cron.job;
+```
 
 ## 7. Seguridad
 
 - Sin login, `anon` puede leer/escribir cartas (políticas `open_panel_*`). Es una
-decisión consciente para este panel: la URL y la publishable key deben tratarse
-como secretas.
+  decisión consciente para este panel: la URL y la publishable key deben tratarse
+  como secretas.
+- `anon` también puede ejecutar `publish_due_letters()`, que solo publica cartas cuya
+  `scheduled_at` ya pasó.
 - Las destinatarias solo ven cartas `published` dirigidas a ellas (o globales) y solo
   si tienen un dispositivo aprobado.
 - El bucket `letters` es privado; las URLs son firmadas y caducan.
-- La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
-- La `service_role` y la clave de Firebase viven únicamente en los secretos de la
-  Edge Function.
+- La `service_role` no se usa en ningún lado del panel.
