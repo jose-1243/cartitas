@@ -54,6 +54,11 @@ Abrí <http://localhost:5173>. El panel también puede publicarse como sitio est
 cualquiera con la URL puede administrar las cartas. Si lo publicás, protegé la URL
 (p. ej. una contraseña en el hosting) o volvé al modo con login.
 
+`index.html` referencia `app.js?v=<fecha>`. El navegador cachea `app.js` con muchas ganas:
+si cambiás el panel y no ves los cambios (por ejemplo, seguís recibiendo errores de una
+versión anterior), hacé una recarga forzada (Ctrl+Shift+R) y, si está publicado, redesplegá
+`web/`. Al publicar cambios, actualizá ese `?v=` en `index.html`.
+
 ## 4. Flujo de uso
 
 1. **Dispositivos**: abrí la app Android con conexión; va a registrarse como pendiente.
