@@ -350,6 +350,17 @@
     return data.signedUrl;
   }
 
+  async function sendPushForLetter(letterId) {
+    const { data, error } = await supabase.functions.invoke("send-letter-notification", {
+      body: { letter_id: letterId }
+    });
+    if (error) throw error;
+    if (data?.status === "failed" || data?.error) {
+      throw new Error(data.error || `Estado ${data?.status || "desconocido"}`);
+    }
+    return data || {};
+  }
+
   async function saveLetter(publishNow) {
     clearEditorError();
 
@@ -458,12 +469,28 @@
       els.fieldAudio.value = "";
       await refreshMediaPreview();
       await loadLetters();
-      showToast(publishNow ? "Carta publicada." : "Carta guardada.");
       updatePreview();
 
-      els.editorStatus.textContent = publishNow
-        ? `Publicada ${formatDate(currentLetter.published_at)} · La app avisa al sincronizar (cada 15 min).`
-        : `Guardada ${formatDate(new Date().toISOString())} · Estado: ${statusLabel(currentLetter.status)}`;
+      if (status === "published") {
+        try {
+          const push = await sendPushForLetter(result.data.id);
+          const suffix =
+            push.status === "sent"
+              ? " · aviso push enviado"
+              : push.status === "already_sent"
+                ? " · aviso ya enviado"
+                : ` · aviso: ${push.status || "desconocido"}`;
+          showToast(`Carta publicada${suffix}.`);
+          els.editorStatus.textContent = `Publicada ${formatDate(currentLetter.published_at)}${suffix}.`;
+        } catch (error) {
+          const detail = error?.message || String(error);
+          showToast(`Carta publicada, pero falló el aviso push: ${detail}`, true);
+          els.editorStatus.textContent = `Publicada ${formatDate(currentLetter.published_at)} · error en push: ${detail}`;
+        }
+      } else {
+        showToast("Carta guardada.");
+        els.editorStatus.textContent = `Guardada ${formatDate(new Date().toISOString())} · Estado: ${statusLabel(currentLetter.status)}`;
+      }
     } catch (error) {
       editorError(error?.message || "No pudimos guardar la carta.");
     } finally {
@@ -517,11 +544,24 @@
         return;
       }
       const published = Array.isArray(data) ? data : [];
-      showToast(
-        published.length
-          ? `Se publicaron ${published.length} carta(s) programada(s).`
-          : "No hay cartas programadas vencidas por ahora."
-      );
+      if (published.length) {
+        let notified = 0;
+        for (const id of published) {
+          try {
+            await sendPushForLetter(id);
+            notified += 1;
+          } catch (error) {
+            showToast(`No se pudo avisar la carta ${id}: ${error?.message || error}`, true);
+          }
+        }
+        showToast(
+          notified
+            ? `Se publicaron ${published.length} carta(s) y se enviaron ${notified} aviso(s) push.`
+            : `Se publicaron ${published.length} carta(s), pero no se pudo enviar el aviso push.`
+        );
+      } else {
+        showToast("No hay cartas programadas vencidas por ahora.");
+      }
       await loadLetters();
     } catch (error) {
       showToast("Error revisando cartas programadas: " + (error?.message || error), true);

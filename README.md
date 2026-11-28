@@ -1,8 +1,9 @@
 # Panel web · Cartas secretas
 
 Panel privado, estático (HTML/CSS/JS, sin build step) para escribir cartas, programarlas,
-publicarlas y aprobar dispositivos. **No usa Firebase ni Edge Functions**: los avisos los
-muestra la app Android localmente cuando sincroniza el buzón.
+publicarlas y aprobar dispositivos. Al publicar, llama a la Edge Function
+`send-letter-notification`, que envía el push por Firebase Cloud Messaging. La app Android
+no integra Firebase directamente: solo recibe el FCM y sincroniza el buzón.
 
 ## 1. Preparar Supabase
 
@@ -17,8 +18,8 @@ muestra la app Android localmente cuando sincroniza el buzón.
    > puede leer, editar y borrar las cartas. No lo uses si el buzón debe ser privado.
 
 4. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters_sin_firebase.sql`](../supabase/secret_letters_sin_firebase.sql).
-   Le da permiso al panel para publicar las cartas programadas vencidas
-   (`publish_due_letters()`), sin Edge Function.
+   Le da permiso al panel (`anon`) para ejecutar `publish_due_letters()`. El push lo
+   envía después la Edge Function, no este script.
 
 5. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
 
@@ -70,42 +71,56 @@ versión anterior), hacé una recarga forzada (Ctrl+Shift+R) y, si está publica
 2. **Nueva carta**: escribí título, asunto y contenido. Podés adjuntar una imagen
    (máx. 12 MB) y un audio (máx. 24 MB).
 3. **Guardar** deja la carta en el estado elegido. **Publicar** la deja visible en el
-   buzón: la app la ve en la próxima sincronización (cada 15 minutos) y muestra el aviso
-   en el celular.
-4. Las cartas **programadas** se publican solas cuando `publish_due_letters()` las
-   encuentra vencidas (ver programación abajo) o al tocar **Revisar programadas**.
-5. El panel ya no muestra historial de envíos: no hay push que rastrear.
+   buzón y dispara el aviso push inmediato; si el envío falla, el panel lo indica.
+4. Las cartas **programadas** se publican solas al tocar **Revisar programadas** (o por
+   cron) y el panel también dispara el aviso push por cada una.
+5. El panel no muestra historial de envíos; el estado queda en `secret_letter_attempts`.
 
 ## 5. Cómo llega el aviso al celular
 
-Sin Firebase no hay push. La app Android corre `LettersSyncWorker` con WorkManager cada
-15 minutos: descarga las cartas publicadas, guarda las nuevas y lanza una notificación
-local (`LetterNotificationHelper`) con título y asunto. Al abrir la app también se
+El panel llama a `supabase.functions.invoke("send-letter-notification", ...)` justo
+después de publicar. La Edge Function usa el service account de Firebase guardado en
+`FIREBASE_SERVICE_ACCOUNT_JSON` y envía un mensaje FCM v1 al token registrado por el
+dispositivo aprobado. El servicio `CachetoncitaFirebaseMessagingService` de la app
+muestra la notificación y sincroniza el buzón, con la app abierta o en segundo plano.
+
+Si FCM falla o no hay token, queda como respaldo `LettersSyncWorker`: sincronización cada
+15 minutos y notificación local al detectar cartas nuevas. Al abrir la app también se
 sincroniza al instante.
 
 Consecuencias prácticas:
 
-- El aviso puede demorar hasta 15 minutos (Android además puede agrupar el trabajo).
-- El aviso llega aunque la app esté cerrada, siempre que el sistema no la haya limitado.
-- Hace falta el permiso de notificaciones (la app lo pide; en Android 13+ es obligatorio).
+- El aviso push llega en segundos cuando la publicación sale del panel.
+- Hace falta el permiso de notificaciones y un dispositivo aprobado con token FCM.
 - La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
-
-`supabase/functions/send-letter-notification` y la tabla `secret_letter_attempts` quedan
-en el repo por si algún día se suma push, pero el panel no las usa.
 
 ## 6. Programación automática
 
-En **Database → Extensions** habilitá `pg_cron` y después, en el SQL Editor:
+En **Database → Extensions** habilitá `pg_cron` y `pg_net`, y después, en el SQL Editor
+(reemplazá `<PROJECT_REF>` y `<CRON_SECRET>`):
 
 ```sql
+select cron.unschedule('publish-due-secret-letters')
+where exists (select 1 from cron.job where jobname = 'publish-due-secret-letters');
+
 select cron.schedule(
   'publish-due-secret-letters',
   '* * * * *',
-  $$select public.publish_due_letters();$$
+  $$
+  select net.http_post(
+    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/send-letter-notification',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', '<CRON_SECRET>'
+    ),
+    body := '{"mode":"process_due"}'::jsonb
+  );
+  $$
 );
 ```
 
-No hace falta `pg_net` ni ninguna función HTTP. Para revisar:
+`process_due` publica las vencidas y envía los push en la misma función. Si antes había un
+cron que solo llamaba a `publish_due_letters()`, reemplazalo con este. Para revisar:
 
 ```sql
 select jobid, jobname, schedule, active from cron.job;
