@@ -393,7 +393,7 @@
     if (imageFile && imageFile.size > MAX_IMAGE_BYTES) return editorError("La imagen supera los 12 MB.");
     if (audioFile && audioFile.size > MAX_AUDIO_BYTES) return editorError("El audio supera los 24 MB.");
 
-    const id = editingId || crypto.randomUUID();
+    const id = editingId || newId();
     const bucket = config.lettersBucket || "letters";
     const previousImagePath = currentLetter?.image_path || null;
     const previousAudioPath = currentLetter?.audio_path || null;
@@ -733,10 +733,10 @@
     if (!button) return;
     button.disabled = true;
     const approved = button.dataset.approved === "true";
-    const { error } = await supabase.rpc("approve_recipient_device", {
-      p_device_id: button.dataset.deviceId,
-      p_approved: approved
-    });
+    const { error } = await supabase
+      .from("recipient_devices")
+      .update({ approved })
+      .eq("id", button.dataset.deviceId);
     button.disabled = false;
     if (error) {
       handleDataError(error, "No pudimos actualizar el dispositivo.");
@@ -778,11 +778,30 @@
     if (isMissingSchema(error)) {
       els.setupBanner.classList.remove("hidden");
       els.setupBannerText.textContent =
-        "Aplicá supabase/secret_letters.sql en el SQL Editor.";
+        "Aplicá supabase/secret_letters.sql y supabase/secret_letters_open_panel.sql en el SQL Editor.";
       showToast("Falta aplicar el esquema de cartas en Supabase.", true);
       return;
     }
+    if (isPermissionError(error)) {
+      els.setupBanner.classList.remove("hidden");
+      els.setupBannerText.textContent =
+        "El panel no tiene permisos: aplicá supabase/secret_letters_open_panel.sql en el SQL Editor.";
+      showToast("Supabase rechazó la operación por permisos (RLS). Falta el script del panel abierto.", true);
+      return;
+    }
     showToast(fallback + " " + (error?.message || ""), true);
+  }
+
+  function isPermissionError(error) {
+    const code = String(error?.code || "");
+    const message = String(error?.message || "");
+    return (
+      code === "42501" ||
+      /row-level security/i.test(message) ||
+      /permission denied/i.test(message) ||
+      /new row violates/i.test(message) ||
+      /not authorized/i.test(message)
+    );
   }
 
   function isMissingSchema(error) {
@@ -840,6 +859,16 @@
     if (Number.isNaN(date.getTime())) return "";
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
     return local.toISOString().slice(0, 16);
+  }
+
+  function newId() {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    // Fallback para contextos no seguros (file://, http sin localhost).
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+      const value = (Math.random() * 16) | 0;
+      const digit = char === "x" ? value : (value & 0x3) | 0x8;
+      return digit.toString(16);
+    });
   }
 
   function shortId(id) {

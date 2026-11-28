@@ -8,19 +8,14 @@ publicarlas, aprobar dispositivos y revisar el historial de notificaciones.
 1. Abrí el proyecto en <https://supabase.com/dashboard>.
 2. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters.sql`](../supabase/secret_letters.sql).
    Es idempotente: se puede volver a ejecutar.
-3. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
-4. **Authentication → Settings**: desactivá el registro público de usuarios.
-5. **Authentication → Users**: creá el usuario administrador (correo + contraseña).
-6. Copiá su UUID y ejecutá en el SQL Editor:
+3. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters_open_panel.sql`](../supabase/secret_letters_open_panel.sql).
+   El panel no tiene login: este script crea las políticas `open_panel_*` que dejan
+   leer/escribir como `anon`.
 
-   ```sql
-   insert into public.admin_users (user_id, email)
-   values ('<UUID_DEL_ADMIN>', 'admin@ejemplo.com')
-   on conflict (user_id) do update
-      set email = excluded.email, is_active = true;
-   ```
+   > ⚠️ Con estas políticas, cualquiera que tenga la URL del panel y la publishable key
+   > puede leer, editar y borrar las cartas. No lo uses si el buzón debe ser privado.
 
-   Sin esta fila el panel rechaza el acceso aunque el login sea correcto.
+4. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
 
 ## 2. Configurar el panel
 
@@ -55,8 +50,9 @@ npx --yes serve web -l 5173
 ```
 
 Abrí <http://localhost:5173>. El panel también puede publicarse como sitio estático
-(Netlify, Vercel, GitHub Pages, Cloudflare Pages). Si lo publicás, restringí el acceso
-con la allowlist de `admin_users`; no hay registro público.
+(Netlify, Vercel, GitHub Pages, Cloudflare Pages). Ojo: el panel no pide login, así que
+cualquiera con la URL puede administrar las cartas. Si lo publicás, protegé la URL
+(p. ej. una contraseña en el hosting) o volvé al modo con login.
 
 ## 4. Flujo de uso
 
@@ -75,7 +71,8 @@ con la allowlist de `admin_users`; no hay registro público.
 
 Desplegá `supabase/functions/send-letter-notification` y configurá sus secretos. Ver
 [`../docs/CARTAS_SECRETAS.md`](../docs/CARTAS_SECRETAS.md). El panel invoca la función
-con la sesión de la administradora; la función verifica el JWT y la allowlist.
+con la anon key (no hay sesión) y la función acepta tanto la anon key como un JWT de
+administradora. Requiere redesplegar la función para aplicar ese cambio.
 
 ## 6. Programación automática
 
@@ -85,7 +82,9 @@ programar solo `publish_due_letters()` y dejar que el panel envíe a mano. Ver l
 
 ## 7. Seguridad
 
-- Solo `authenticated` con fila activa en `admin_users` puede leer/escribir cartas.
+- Sin login, `anon` puede leer/escribir cartas (políticas `open_panel_*`). Es una
+decisión consciente para este panel: la URL y la publishable key deben tratarse
+como secretas.
 - Las destinatarias solo ven cartas `published` dirigidas a ellas (o globales) y solo
   si tienen un dispositivo aprobado.
 - El bucket `letters` es privado; las URLs son firmadas y caducan.
