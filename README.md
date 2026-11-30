@@ -1,26 +1,32 @@
 # Panel web · Cartas secretas
 
 Panel privado, estático (HTML/CSS/JS, sin build step) para escribir cartas, programarlas,
-publicarlas, aprobar dispositivos y revisar el historial de notificaciones.
+publicarlas y aprobar dispositivos. Al publicar, llama a la Edge Function
+`send-letter-notification`, que envía el push por Firebase Cloud Messaging. La app Android
+no integra Firebase directamente: solo recibe el FCM y sincroniza el buzón.
 
 ## 1. Preparar Supabase
 
 1. Abrí el proyecto en <https://supabase.com/dashboard>.
 2. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters.sql`](../supabase/secret_letters.sql).
    Es idempotente: se puede volver a ejecutar.
-3. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
-4. **Authentication → Settings**: desactivá el registro público de usuarios.
-5. **Authentication → Users**: creá el usuario administrador (correo + contraseña).
-6. Copiá su UUID y ejecutá en el SQL Editor:
+3. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters_open_panel.sql`](../supabase/secret_letters_open_panel.sql).
+   El panel no tiene login: este script crea las políticas `open_panel_*` que dejan
+   leer/escribir como `anon`.
 
-   ```sql
-   insert into public.admin_users (user_id, email)
-   values ('<UUID_DEL_ADMIN>', 'admin@ejemplo.com')
-   on conflict (user_id) do update
-      set email = excluded.email, is_active = true;
-   ```
+   > ⚠️ Con estas políticas, cualquiera que tenga la URL del panel y la publishable key
+   > puede leer, editar y borrar las cartas. No lo uses si el buzón debe ser privado.
 
-   Sin esta fila el panel rechaza el acceso aunque el login sea correcto.
+4. **SQL Editor** → pegá y ejecutá [`../supabase/secret_letters_sin_firebase.sql`](../supabase/secret_letters_sin_firebase.sql).
+   Le da permiso al panel (`anon`) para ejecutar `publish_due_letters()`. El push lo
+   envía después la Edge Function, no este script.
+
+5. **SQL Editor** → pegá y ejecutá [`../supabase/beta_photos.sql`](../supabase/beta_photos.sql).
+   Crea el permiso `photo_allowed`, la tabla `beta_photo_requests` y el bucket privado `beta_photos`.
+6. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
+7. Desplegá la Edge Function `beta-photo` con el mismo secreto `FIREBASE_SERVICE_ACCOUNT_JSON`
+   que usa `send-letter-notification` y el secreto `FIREBASE_PROJECT_NUMBER` con el número
+   de proyecto de Firebase (`267720222602`).
 
 ## 2. Configurar el panel
 
@@ -34,13 +40,12 @@ Editá `web/config.js`:
 window.CACHETONCITA_CONFIG = {
   supabaseUrl: "https://<proyecto>.supabase.co",
   supabaseKey: "<publishable key>",
-  lettersBucket: "letters",
-  sendFunctionName: "send-letter-notification"
+  lettersBucket: "letters"
 };
 ```
 
 `web/config.js` está en `.gitignore`. La publishable key es pública: la seguridad real
-está en RLS y en la Edge Function. **Nunca** pongas la `service_role` acá.
+está en RLS. **Nunca** pongas la `service_role` acá.
 
 ## 3. Servir el panel
 
@@ -55,40 +60,96 @@ npx --yes serve web -l 5173
 ```
 
 Abrí <http://localhost:5173>. El panel también puede publicarse como sitio estático
-(Netlify, Vercel, GitHub Pages, Cloudflare Pages). Si lo publicás, restringí el acceso
-con la allowlist de `admin_users`; no hay registro público.
+(Netlify, Vercel, GitHub Pages, Cloudflare Pages). Ojo: el panel no pide login, así que
+cualquiera con la URL puede administrar las cartas. Si lo publicás, protegé la URL
+(p. ej. una contraseña en el hosting) o volvé al modo con login.
+
+`index.html` referencia `app.js?v=<fecha>`. El navegador cachea `app.js` con muchas ganas:
+si cambiás el panel y no ves los cambios (por ejemplo, seguís recibiendo errores de una
+versión anterior), hacé una recarga forzada (Ctrl+Shift+R) y, si está publicado, redesplegá
+`web/`. Al publicar cambios, actualizá ese `?v=` en `index.html`.
 
 ## 4. Flujo de uso
 
 1. **Dispositivos**: abrí la app Android con conexión; va a registrarse como pendiente.
    Aprobá el teléfono desde el panel.
-2. **Nueva carta**: escribí título de notificación, asunto y contenido. Podés adjuntar
-   una imagen (máx. 12 MB) y un audio (máx. 24 MB).
-3. **Guardar** deja la carta en el estado elegido. **Publicar y notificar** la publica y
-   llama a la Edge Function.
-4. Las cartas **programadas** se publican cuando `publish_due_letters()` las encuentra
-   vencidas (ver programación abajo). El envío de la notificación lo hace el despachador.
-5. **Historial** muestra cada intento de FCM. Si falló, **Reintentar notificación** crea
-   un intento nuevo; el Edge Function es idempotente y nunca marca dos `sent`.
+2. **Nueva carta**: escribí título, asunto y contenido. Podés adjuntar una imagen
+   (máx. 12 MB) y un audio (máx. 24 MB).
+3. **Guardar** deja la carta en el estado elegido. **Publicar** la deja visible en el
+   buzón y dispara el aviso push inmediato; si el envío falla, el panel lo indica.
+4. Las cartas **programadas** se publican solas al tocar **Revisar programadas** (o por
+   cron) y el panel también dispara el aviso push por cada una.
+5. El panel no muestra historial de envíos; el estado queda en `secret_letter_attempts`.
 
-## 5. Edge Function
+## 5. Fotos en la beta
 
-Desplegá `supabase/functions/send-letter-notification` y configurá sus secretos. Ver
-[`../docs/CARTAS_SECRETAS.md`](../docs/CARTAS_SECRETAS.md). El panel invoca la función
-con la sesión de la administradora; la función verifica el JWT y la allowlist.
+En **Dispositivos**, aprobá el teléfono y tocá **Autorizar foto**. Después, en **Fotos**,
+elegí ese dispositivo y tocá **Pedir foto**. La beta abre la cámara, muestra el aviso
+temporal “pensando en ti 😳” y sube la imagen. Si abrís el aviso durante la captura, aparece
+una animación pixelada 3D. La foto se ve 10 segundos y se borra del Storage y de la tabla.
 
-## 6. Programación automática
+La notificación se cancela al subir la foto o, como máximo, 10 segundos después de creada.
+El envío FCM usa `FIREBASE_PROJECT_NUMBER` porque el ID alfanumérico del service account
+(`jose-469912`) devuelve `PERMISSION_DENIED`; el número correcto es `267720222602`.
 
-La opción más simple es `pg_cron` + `pg_net` llamando a la Edge Function cada minuto.
-La función puede publicar las cartas vencidas y enviar la notificación. También podés
-programar solo `publish_due_letters()` y dejar que el panel envíe a mano. Ver la guía.
+## 6. Cómo llega el aviso al celular
 
-## 7. Seguridad
+El panel llama a `supabase.functions.invoke("send-letter-notification", ...)` justo
+después de publicar. La Edge Function usa el service account de Firebase guardado en
+`FIREBASE_SERVICE_ACCOUNT_JSON` y envía un mensaje FCM v1 al token registrado por el
+dispositivo aprobado. El servicio `CachetoncitaFirebaseMessagingService` de la app
+muestra la notificación y sincroniza el buzón, con la app abierta o en segundo plano.
 
-- Solo `authenticated` con fila activa en `admin_users` puede leer/escribir cartas.
+Si FCM falla o no hay token, queda como respaldo `LettersSyncWorker`: sincronización cada
+15 minutos y notificación local al detectar cartas nuevas. Al abrir la app también se
+sincroniza al instante.
+
+Consecuencias prácticas:
+
+- El aviso push llega en segundos cuando la publicación sale del panel.
+- Hace falta el permiso de notificaciones y un dispositivo aprobado con token FCM.
+- La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
+
+## 7. Programación automática
+
+En **Database → Extensions** habilitá `pg_cron` y `pg_net`, y después, en el SQL Editor
+(reemplazá `<PROJECT_REF>` y `<CRON_SECRET>`):
+
+```sql
+select cron.unschedule('publish-due-secret-letters')
+where exists (select 1 from cron.job where jobname = 'publish-due-secret-letters');
+
+select cron.schedule(
+  'publish-due-secret-letters',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/send-letter-notification',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', '<CRON_SECRET>'
+    ),
+    body := '{"mode":"process_due"}'::jsonb
+  );
+  $$
+);
+```
+
+`process_due` publica las vencidas y envía los push en la misma función. Si antes había un
+cron que solo llamaba a `publish_due_letters()`, reemplazalo con este. Para revisar:
+
+```sql
+select jobid, jobname, schedule, active from cron.job;
+```
+
+## 8. Seguridad
+
+- Sin login, `anon` puede leer/escribir cartas (políticas `open_panel_*`). Es una
+  decisión consciente para este panel: la URL y la publishable key deben tratarse
+  como secretas.
+- `anon` también puede ejecutar `publish_due_letters()`, que solo publica cartas cuya
+  `scheduled_at` ya pasó.
 - Las destinatarias solo ven cartas `published` dirigidas a ellas (o globales) y solo
   si tienen un dispositivo aprobado.
 - El bucket `letters` es privado; las URLs son firmadas y caducan.
-- La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
-- La `service_role` y la clave de Firebase viven únicamente en los secretos de la
-  Edge Function.
+- La `service_role` no se usa en ningún lado del panel.

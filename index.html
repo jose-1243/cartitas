@@ -31,13 +31,14 @@
     </header>
     <div id="setup-banner" class="banner banner-warn hidden">
       <strong>Falta preparar Supabase.</strong>
-      <span id="setup-banner-text">Aplicá <code>supabase/secret_letters.sql</code> en el SQL Editor y creá tu fila en <code>admin_users</code>.</span>
+      <span id="setup-banner-text">Aplicá <code>supabase/secret_letters.sql</code> y <code>supabase/secret_letters_open_panel.sql</code> en el SQL Editor.</span>
     </div>
 
     <nav class="tabs" aria-label="Secciones">
       <button class="tab is-active" data-tab="letters" type="button">Cartas</button>
       <button class="tab" data-tab="editor" type="button">Nueva carta</button>
       <button class="tab" data-tab="devices" type="button">Dispositivos</button>
+      <button class="tab" data-tab="photos" type="button">Fotos</button>
     </nav>
 
     <main class="content">
@@ -56,7 +57,7 @@
               <option value="archived">Archivadas</option>
             </select>
             <button id="refresh-letters" class="btn btn-ghost" type="button">Actualizar</button>
-            <button id="process-due-btn" class="btn btn-ghost" type="button" title="Publicar y notificar cartas programadas cuya fecha ya llegó">Revisar programadas</button>
+            <button id="process-due-btn" class="btn btn-ghost" type="button" title="Publicar las cartas programadas cuya fecha ya llegó">Revisar programadas</button>
             <button id="new-letter-btn" class="btn btn-primary" type="button">Nueva carta</button>
           </div>
         </div>
@@ -68,7 +69,7 @@
         <div class="panel-head">
           <div>
             <h2 id="editor-title">Nueva carta</h2>
-            <p class="muted tiny">La notificación solo muestra el título y el asunto. El contenido queda dentro de la app.</p>
+            <p class="muted tiny">El aviso que llega al celular muestra solo el título y el asunto. El contenido queda dentro de la app.</p>
           </div>
           <div class="row">
             <button id="editor-back" class="btn btn-ghost" type="button">Volver</button>
@@ -80,12 +81,12 @@
             <input type="hidden" id="letter-id" />
 
             <label>
-              <span>Título de la notificación <em class="tiny muted">(máx. 120)</em></span>
+              <span>Título <em class="tiny muted">(máx. 120, aparece en el aviso)</em></span>
               <input id="field-title" class="input" maxlength="120" required placeholder="Llegó una cartita para vos" />
             </label>
 
             <label>
-              <span>Asunto <em class="tiny muted">(máx. 160, va en el cuerpo de la notificación)</em></span>
+              <span>Asunto <em class="tiny muted">(máx. 160, va en el cuerpo del aviso)</em></span>
               <input id="field-subject" class="input" maxlength="160" required placeholder="Abrí el buzón cuando puedas" />
             </label>
 
@@ -133,13 +134,12 @@
             <label id="schedule-wrap" class="hidden">
               <span>Fecha y hora de publicación (hora local)</span>
               <input id="field-scheduled" class="input" type="datetime-local" />
-              <span class="tiny muted">Se publica sola cuando llega la hora. Requiere el programador de Supabase activo.</span>
+              <span class="tiny muted">Se publica sola cuando llega la hora (con pg_cron activo) o al usar “Revisar programadas”.</span>
             </label>
 
             <div class="editor-actions">
               <button id="save-letter" class="btn btn-primary" type="submit">Guardar</button>
-              <button id="publish-now" class="btn btn-gold" type="button">Publicar y notificar</button>
-              <button id="retry-notification" class="btn btn-ghost hidden" type="button">Reintentar notificación</button>
+              <button id="publish-now" class="btn btn-gold" type="button">Publicar</button>
               <button id="delete-letter" class="btn btn-danger hidden" type="button">Eliminar</button>
             </div>
             <p id="editor-error" class="form-error hidden"></p>
@@ -158,11 +158,6 @@
               <div id="preview-content" class="preview-content">El contenido de la carta se va a ver acá.</div>
               <p id="preview-meta" class="tiny muted"></p>
             </div>
-
-            <div id="attempts-card" class="card pixel-frame hidden">
-              <p class="eyebrow">Historial de notificaciones</p>
-              <div id="attempts-list" class="attempts-list"></div>
-            </div>
           </aside>
         </div>
       </section>
@@ -178,11 +173,27 @@
         <div id="devices-list" class="devices-list"></div>
         <p id="devices-empty" class="empty hidden">Todavía no se registró ningún dispositivo. Abrí la app Android con conexión y volvé a intentar.</p>
       </section>
+
+      <section id="tab-photos" class="tab-panel hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Fotos</h2>
+            <p class="muted tiny">Pedí una foto a un dispositivo autorizado. Se muestra 10 segundos y se borra del Storage.</p>
+          </div>
+          <div class="row">
+            <select id="photo-device" class="input input-small" aria-label="Dispositivo autorizado"></select>
+            <button id="photo-request-btn" class="btn btn-primary" type="button">Pedir foto</button>
+            <button id="refresh-photos" class="btn btn-ghost" type="button">Actualizar</button>
+          </div>
+        </div>
+        <div id="photos-list" class="photos-list"></div>
+        <p id="photos-empty" class="empty hidden">No hay fotos ni pedidos recientes.</p>
+      </section>
     </main>
   </section>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="config.js?v=20261128"></script>
+  <script src="app.js?v=20261128g"></script>
 </body>
 </html>

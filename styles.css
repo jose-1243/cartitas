@@ -411,6 +411,20 @@ select.input {
 .device-card .device-meta { color: var(--muted); font-size: 17px; line-height: 1.5; }
 .device-card .row { margin-top: auto; }
 
+.photos-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.photo-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.photo-card img { width: 100%; border-radius: 3px; border: 1px solid var(--line); }
+.photo-card .device-meta { color: var(--muted); font-size: 16px; line-height: 1.5; }
+.photo-card .countdown { color: var(--gold, #ffd479); }
+
 .empty {
   text-align: center;
   color: var(--muted);
