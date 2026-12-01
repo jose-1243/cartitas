@@ -37,6 +37,7 @@
     <nav class="tabs" aria-label="Secciones">
       <button class="tab is-active" data-tab="letters" type="button">Cartas</button>
       <button class="tab" data-tab="editor" type="button">Nueva carta</button>
+      <button class="tab" data-tab="calendar" type="button">Calendario</button>
       <button class="tab" data-tab="devices" type="button">Dispositivos</button>
       <button class="tab" data-tab="photos" type="button">Fotos</button>
     </nav>
@@ -162,6 +163,60 @@
         </div>
       </section>
 
+      <section id="tab-calendar" class="tab-panel hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Calendario</h2>
+            <p class="muted tiny">Los 31 días del calendario. Lo que guardes acá aparece en la app al instante, sin reinstalar nada.</p>
+          </div>
+          <div class="row">
+            <button id="refresh-calendar" class="btn btn-ghost" type="button">Actualizar</button>
+          </div>
+        </div>
+
+        <div id="calendar-list" class="letters-list"></div>
+
+        <form id="calendar-form" class="stack card pixel-frame calendar-editor hidden" novalidate>
+          <div class="panel-head">
+            <div>
+              <h2 id="calendar-editor-title">Día 1</h2>
+              <p class="muted tiny">El título se ve arriba de la carta; el mensaje es el texto completo.</p>
+            </div>
+            <div class="row">
+              <button id="calendar-back" class="btn btn-ghost" type="button">Cerrar</button>
+            </div>
+          </div>
+
+          <label>
+            <span>Día</span>
+            <select id="calendar-day" class="input input-small"></select>
+          </label>
+
+          <label>
+            <span>Título <em class="tiny muted">(máx. 200)</em></span>
+            <input id="calendar-title" class="input" maxlength="200" required placeholder="Antes de que empiece todo, quiero decirte algo ❤️" />
+          </label>
+
+          <label>
+            <span>Mensaje de la carta</span>
+            <textarea id="calendar-message" class="input textarea" rows="14" maxlength="20000" required placeholder="Escribí acá la carta del día..."></textarea>
+            <span class="tiny muted"><span id="calendar-count">0</span> / 20000</span>
+          </label>
+
+          <label class="row calendar-toggle">
+            <input id="calendar-published" type="checkbox" checked />
+            <span>Visible en la app</span>
+          </label>
+
+          <div class="editor-actions">
+            <button id="calendar-save" class="btn btn-primary" type="submit">Guardar y publicar</button>
+            <button id="calendar-remove" class="btn btn-danger hidden" type="button">Quitar y usar el texto de la app</button>
+          </div>
+          <p id="calendar-status" class="tiny muted"></p>
+          <p id="calendar-error" class="form-error hidden"></p>
+        </form>
+      </section>
+
       <section id="tab-devices" class="tab-panel hidden">
         <div class="panel-head">
           <div>
@@ -194,6 +249,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=20261128"></script>
-  <script src="app.js?v=20261128g"></script>
+  <script src="app.js?v=20261201a"></script>
 </body>
 </html>

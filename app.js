@@ -21,6 +21,8 @@
   let previewObjectUrls = [];
   let removeExistingImage = false;
   let removeExistingAudio = false;
+  let calendarDays = new Map();
+  let calendarEditingDay = null;
   let toastTimer = null;
 
   const els = {};
@@ -48,6 +50,7 @@
     els.tabs = document.querySelectorAll(".tab");
     els.tabLetters = $("#tab-letters");
     els.tabEditor = $("#tab-editor");
+    els.tabCalendar = $("#tab-calendar");
     els.tabDevices = $("#tab-devices");
     els.tabPhotos = $("#tab-photos");
     els.lettersList = $("#letters-list");
@@ -86,8 +89,22 @@
     els.previewSubject = $("#preview-subject");
     els.previewContent = $("#preview-content");
     els.previewMeta = $("#preview-meta");
+    els.calendarList = $("#calendar-list");
+    els.calendarForm = $("#calendar-form");
+    els.calendarEditorTitle = $("#calendar-editor-title");
+    els.calendarBack = $("#calendar-back");
+    els.calendarDay = $("#calendar-day");
+    els.calendarTitle = $("#calendar-title");
+    els.calendarMessage = $("#calendar-message");
+    els.calendarCount = $("#calendar-count");
+    els.calendarPublished = $("#calendar-published");
+    els.calendarSave = $("#calendar-save");
+    els.calendarRemove = $("#calendar-remove");
+    els.calendarStatus = $("#calendar-status");
+    els.calendarError = $("#calendar-error");
     els.devicesList = $("#devices-list");
     els.devicesEmpty = $("#devices-empty");
+    els.refreshCalendar = $("#refresh-calendar");
     els.refreshDevices = $("#refresh-devices");
     els.photoDevice = $("#photo-device");
     els.photoRequestBtn = $("#photo-request-btn");
@@ -100,6 +117,18 @@
   function bindEvents() {
     els.tabs.forEach((tab) => tab.addEventListener("click", () => switchTab(tab.dataset.tab)));
     els.refreshLetters.addEventListener("click", () => void loadLetters());
+    els.refreshCalendar.addEventListener("click", () => void loadCalendar());
+    els.calendarList.addEventListener("click", onCalendarListClick);
+    els.calendarDay.addEventListener("change", () => openCalendarEditor(Number(els.calendarDay.value)));
+    els.calendarBack.addEventListener("click", closeCalendarEditor);
+    els.calendarMessage.addEventListener("input", () => {
+      els.calendarCount.textContent = String(els.calendarMessage.value.length);
+    });
+    els.calendarForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveCalendarDay();
+    });
+    els.calendarRemove.addEventListener("click", () => void removeCalendarDay());
     els.processDueBtn.addEventListener("click", () => void processDueLetters());
     els.refreshDevices.addEventListener("click", () => void loadDevices());
     els.refreshPhotos.addEventListener("click", () => void loadPhotos());
@@ -150,9 +179,11 @@
     els.tabs.forEach((tab) => tab.classList.toggle("is-active", tab.dataset.tab === name));
     els.tabLetters.classList.toggle("hidden", name !== "letters");
     els.tabEditor.classList.toggle("hidden", name !== "editor");
+    els.tabCalendar.classList.toggle("hidden", name !== "calendar");
     els.tabDevices.classList.toggle("hidden", name !== "devices");
     els.tabPhotos.classList.toggle("hidden", name !== "photos");
     if (name === "letters") void loadLetters();
+    if (name === "calendar") void loadCalendar();
     if (name === "devices") void loadDevices();
     if (name === "photos") void loadPhotos();
   }
@@ -618,6 +649,182 @@
     currentLetter = null;
     await loadLetters();
     switchTab("letters");
+  }
+
+  // ---------------------------------------------------------
+  // Calendario (días 1–31)
+  // ---------------------------------------------------------
+  async function loadCalendar() {
+    const { data, error } = await supabase
+      .from("calendar_letters")
+      .select("day,title,message,is_published,updated_at")
+      .order("day", { ascending: true });
+
+    if (error) {
+      handleDataError(error, "No pudimos cargar el calendario.");
+      if (isMissingSchema(error)) {
+        els.setupBanner.classList.remove("hidden");
+        els.setupBannerText.textContent =
+          "Falta la tabla del calendario: aplicá supabase/calendar_letters.sql y supabase/calendar_letters_open_panel.sql en el SQL Editor.";
+      }
+      calendarDays = new Map();
+    } else {
+      calendarDays = new Map((data || []).map((row) => [row.day, row]));
+    }
+
+    buildCalendarDayOptions();
+    renderCalendar();
+  }
+
+  function buildCalendarDayOptions() {
+    const options = [];
+    for (let day = 1; day <= 31; day += 1) {
+      options.push(`<option value="${day}">Día ${day}</option>`);
+    }
+    els.calendarDay.innerHTML = options.join("");
+    if (calendarEditingDay) els.calendarDay.value = String(calendarEditingDay);
+  }
+
+  function renderCalendar() {
+    const cards = [];
+    for (let day = 1; day <= 31; day += 1) {
+      const row = calendarDays.get(day);
+      const state = !row ? "empty" : row.is_published ? "published" : "hidden";
+      const badge =
+        state === "published"
+          ? '<span class="badge badge-published">Publicado</span>'
+          : state === "hidden"
+            ? '<span class="badge">Oculto</span>'
+            : '<span class="badge">Sin carta</span>';
+      const title = row?.title || "La app usa el texto incluido (sin editar).";
+      const meta = row?.updated_at
+        ? `Editado ${formatDate(row.updated_at)}`
+        : "Todavía no tiene carta propia.";
+      cards.push(`
+        <article class="letter-card is-${state}" data-calendar-day="${day}" tabindex="0">
+          <div class="row">
+            <span class="badge badge-day">Día ${day}</span>
+            ${badge}
+          </div>
+          <h3>${escapeHtml(title)}</h3>
+          <div class="meta">
+            <span class="tiny muted">${escapeHtml(meta)}</span>
+          </div>
+        </article>
+      `);
+    }
+    els.calendarList.innerHTML = cards.join("");
+  }
+
+  function onCalendarListClick(event) {
+    const card = event.target.closest("[data-calendar-day]");
+    if (!card) return;
+    openCalendarEditor(Number(card.dataset.calendarDay));
+  }
+
+  function openCalendarEditor(day) {
+    const safeDay = Math.min(31, Math.max(1, Number(day) || 1));
+    calendarEditingDay = safeDay;
+    const row = calendarDays.get(safeDay);
+    els.calendarDay.value = String(safeDay);
+    els.calendarEditorTitle.textContent = `Día ${safeDay}`;
+    els.calendarTitle.value = row?.title || "";
+    els.calendarMessage.value = row?.message || "";
+    els.calendarPublished.checked = row ? Boolean(row.is_published) : true;
+    els.calendarCount.textContent = String(els.calendarMessage.value.length);
+    els.calendarRemove.classList.toggle("hidden", !row);
+    els.calendarStatus.textContent = row
+      ? `Guardado ${formatDate(row.updated_at)} · ${row.is_published ? "visible en la app" : "oculto (la app usa su texto)"}`
+      : "Este día todavía no tiene carta propia en la base.";
+    clearCalendarError();
+    els.calendarForm.classList.remove("hidden");
+    els.calendarForm.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function closeCalendarEditor() {
+    calendarEditingDay = null;
+    els.calendarForm.classList.add("hidden");
+    clearCalendarError();
+  }
+
+  async function saveCalendarDay() {
+    clearCalendarError();
+    if (!calendarEditingDay) return;
+    const day = Number(els.calendarDay.value) || calendarEditingDay;
+    const title = els.calendarTitle.value.trim();
+    const message = els.calendarMessage.value.trim();
+
+    if (!title) return calendarError("Escribí el título de la carta.");
+    if (!message) return calendarError("La carta necesita texto.");
+    if (title.length > 200) return calendarError("El título supera los 200 caracteres.");
+    if (message.length > 20000) return calendarError("El mensaje supera los 20000 caracteres.");
+
+    els.calendarSave.disabled = true;
+    try {
+      const { error } = await supabase.from("calendar_letters").upsert(
+        {
+          day,
+          title,
+          message,
+          is_published: els.calendarPublished.checked
+        },
+        { onConflict: "day" }
+      );
+
+      if (error) {
+        handleDataError(error, "No pudimos guardar el día.");
+        return;
+      }
+
+      calendarEditingDay = day;
+      await loadCalendar();
+      openCalendarEditor(day);
+      showToast(`Día ${day} guardado. La app lo muestra al instante.`);
+      els.calendarStatus.textContent = `Guardado ${formatDate(new Date().toISOString())} · ${
+        els.calendarPublished.checked ? "visible en la app" : "oculto (la app usa su texto)"
+      }`;
+    } catch (error) {
+      calendarError(error?.message || "No pudimos guardar el día.");
+    } finally {
+      els.calendarSave.disabled = false;
+    }
+  }
+
+  async function removeCalendarDay() {
+    const day = Number(els.calendarDay.value) || calendarEditingDay;
+    if (!day) return;
+    if (
+      !window.confirm(
+        `¿Quitar la carta del día ${day}? La app va a mostrar otra vez el texto que ya trae instalado.`
+      )
+    ) {
+      return;
+    }
+    els.calendarRemove.disabled = true;
+    try {
+      const { error } = await supabase.from("calendar_letters").delete().eq("day", day);
+      if (error) {
+        handleDataError(error, "No pudimos quitar el día.");
+        return;
+      }
+      await loadCalendar();
+      calendarEditingDay = null;
+      els.calendarForm.classList.add("hidden");
+      showToast(`Día ${day} eliminado.`);
+    } finally {
+      els.calendarRemove.disabled = false;
+    }
+  }
+
+  function calendarError(message) {
+    els.calendarError.textContent = message;
+    els.calendarError.classList.remove("hidden");
+    showToast(message, true);
+  }
+
+  function clearCalendarError() {
+    els.calendarError.textContent = "";
+    els.calendarError.classList.add("hidden");
   }
 
   // ---------------------------------------------------------

@@ -328,6 +328,9 @@ select.input {
 .letter-card.is-scheduled { border-left-color: var(--gold); }
 .letter-card.is-draft { border-left-color: var(--blue); }
 .letter-card.is-archived { border-left-color: var(--muted); }
+.letter-card.is-hidden { border-left-color: var(--muted); opacity: 0.8; }
+.letter-card.is-empty { border-left-color: var(--line-strong); border-left-style: dashed; }
+.badge-day { color: #a9c8ff; border-color: rgba(127, 180, 255, 0.45); }
 .letter-card h3 { font-size: 11px; line-height: 1.7; }
 .letter-card .subject { color: var(--muted); font-size: 18px; }
 .letter-card .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: auto; }
@@ -349,6 +352,11 @@ select.input {
 .badge-draft { color: #a9c8ff; border-color: rgba(127, 180, 255, 0.45); }
 .badge-scheduled { color: #ffe6a3; border-color: rgba(255, 209, 102, 0.45); }
 .badge-published { color: #a9f0d3; border-color: rgba(126, 224, 184, 0.45); }
+
+.calendar-editor { margin-top: 20px; }
+.calendar-editor .panel-head { padding: 0; margin-bottom: 4px; }
+.calendar-toggle { align-items: center; gap: 10px; font-size: 18px; }
+.calendar-toggle input { width: 18px; height: 18px; accent-color: #7fb4ff; }
 .badge-archived { color: #b6c2da; }
 .badge-sent { color: #a9f0d3; border-color: rgba(126, 224, 184, 0.45); }
 .badge-failed { color: #ffc2cb; border-color: rgba(255, 107, 129, 0.5); }

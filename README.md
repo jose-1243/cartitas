@@ -21,10 +21,15 @@ no integra Firebase directamente: solo recibe el FCM y sincroniza el buzón.
    Le da permiso al panel (`anon`) para ejecutar `publish_due_letters()`. El push lo
    envía después la Edge Function, no este script.
 
-5. **SQL Editor** → pegá y ejecutá [`../supabase/beta_photos.sql`](../supabase/beta_photos.sql).
+5. **SQL Editor** → pegá y ejecutá [`../supabase/calendar_letters.sql`](../supabase/calendar_letters.sql) y después
+   [`../supabase/calendar_letters_open_panel.sql`](../supabase/calendar_letters_open_panel.sql).
+   Crean la tabla `calendar_letters` (una fila por día, 1–31), habilitan la edición desde
+   el panel y agregan la tabla a Realtime para que la app abierta se actualice al instante.
+
+6. **SQL Editor** → pegá y ejecutá [`../supabase/beta_photos.sql`](../supabase/beta_photos.sql).
    Crea el permiso `photo_allowed`, la tabla `beta_photo_requests` y el bucket privado `beta_photos`.
-6. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
-7. Desplegá la Edge Function `beta-photo` con el mismo secreto `FIREBASE_SERVICE_ACCOUNT_JSON`
+7. **Authentication → Providers → Anonymous sign-ins**: habilitado (lo usa la app Android).
+8. Desplegá la Edge Function `beta-photo` con el mismo secreto `FIREBASE_SERVICE_ACCOUNT_JSON`
    que usa `send-letter-notification` y el secreto `FIREBASE_PROJECT_NUMBER` con el número
    de proyecto de Firebase (`267720222602`).
 
@@ -81,7 +86,24 @@ versión anterior), hacé una recarga forzada (Ctrl+Shift+R) y, si está publica
    cron) y el panel también dispara el aviso push por cada una.
 5. El panel no muestra historial de envíos; el estado queda en `secret_letter_attempts`.
 
-## 5. Fotos en la beta
+## 5. Calendario de diciembre
+
+La pestaña **Calendario** edita las cartas de los días 1–31 que muestra la app.
+
+1. Elegí un día de la lista (los días sin carta dicen “Sin carta”).
+2. Escribí **Título** y **Mensaje**, dejá **Visible en la app** tildado y tocá
+   **Guardar y publicar**.
+3. Si destildás **Visible en la app**, la app deja de usar esa carta y vuelve al texto
+   que trae instalado. **Quitar y usar el texto de la app** borra la fila completa.
+
+La app escucha la tabla por Realtime mientras está en primer plano: el cambio se ve en
+segundos, sin cerrar ni reinstalar nada. Si la app está en segundo plano, se actualiza al
+volver a abrirla.
+
+> El panel no tiene login: cualquiera con la URL y la publishable key puede editar estas
+> cartas. El texto de los días no publicados también queda legible con esa clave.
+
+## 6. Fotos en la beta
 
 En **Dispositivos**, aprobá el teléfono y tocá **Autorizar foto**. Después, en **Fotos**,
 elegí ese dispositivo y tocá **Pedir foto**. La beta abre la cámara, muestra el aviso
@@ -92,7 +114,7 @@ La notificación se cancela al subir la foto o, como máximo, 10 segundos despu�
 El envío FCM usa `FIREBASE_PROJECT_NUMBER` porque el ID alfanumérico del service account
 (`jose-469912`) devuelve `PERMISSION_DENIED`; el número correcto es `267720222602`.
 
-## 6. Cómo llega el aviso al celular
+## 7. Cómo llega el aviso al celular
 
 El panel llama a `supabase.functions.invoke("send-letter-notification", ...)` justo
 después de publicar. La Edge Function usa el service account de Firebase guardado en
@@ -110,7 +132,7 @@ Consecuencias prácticas:
 - Hace falta el permiso de notificaciones y un dispositivo aprobado con token FCM.
 - La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
 
-## 7. Programación automática
+## 8. Programación automática
 
 En **Database → Extensions** habilitá `pg_cron` y `pg_net`, y después, en el SQL Editor
 (reemplazá `<PROJECT_REF>` y `<CRON_SECRET>`):
@@ -142,9 +164,10 @@ cron que solo llamaba a `publish_due_letters()`, reemplazalo con este. Para revi
 select jobid, jobname, schedule, active from cron.job;
 ```
 
-## 8. Seguridad
+## 9. Seguridad
 
-- Sin login, `anon` puede leer/escribir cartas (políticas `open_panel_*`). Es una
+- Sin login, `anon` puede leer/escribir cartas y los días del calendario (políticas
+  `open_panel_*`). Es una
   decisión consciente para este panel: la URL y la publishable key deben tratarse
   como secretas.
 - `anon` también puede ejecutar `publish_due_letters()`, que solo publica cartas cuya
