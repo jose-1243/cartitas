@@ -433,6 +433,85 @@ select.input {
 .photo-card .device-meta { color: var(--muted); font-size: 16px; line-height: 1.5; }
 .photo-card .countdown { color: var(--gold, #ffd479); }
 
+/* Radio Cachetoncita */
+.radio-session {
+  margin: 4px 0 20px;
+  padding: 18px 20px;
+  border-color: rgba(255, 143, 171, 0.4);
+  background:
+    radial-gradient(500px 180px at 12% 0%, rgba(255, 95, 143, 0.18), transparent 70%),
+    var(--panel);
+}
+.radio-session-head { align-items: center; gap: 12px; flex-wrap: wrap; }
+.radio-session-head .right { margin-left: auto; }
+.radio-live-track { display: flex; align-items: center; gap: 16px; margin-top: 16px; }
+.radio-live-track h3 { margin: 2px 0 4px; font-size: 12px; color: #ffd9e3; }
+.radio-live-track p { margin: 0; }
+.badge-live {
+  background: rgba(255, 93, 143, 0.2);
+  border-color: var(--cherry);
+  color: #ffc2d2;
+}
+.radio-equalizer { display: inline-flex; align-items: flex-end; gap: 3px; height: 30px; }
+.radio-equalizer i {
+  display: block;
+  width: 5px;
+  height: 10px;
+  background: var(--rose);
+  border-radius: 1px;
+  animation: radio-bars 900ms ease-in-out infinite alternate;
+}
+.radio-equalizer i:nth-child(2) { animation-delay: 120ms; background: var(--gold); }
+.radio-equalizer i:nth-child(3) { animation-delay: 240ms; }
+.radio-equalizer i:nth-child(4) { animation-delay: 360ms; background: var(--gold); }
+@keyframes radio-bars {
+  from { height: 6px; }
+  to { height: 28px; }
+}
+.radio-grid { margin-bottom: 26px; }
+.radio-preview-cover {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.radio-list-title { margin: 22px 0 12px; }
+.radio-card { display: flex; flex-direction: column; gap: 12px; }
+.radio-card.is-playing { border-color: var(--cherry); box-shadow: 0 0 0 1px rgba(255, 93, 143, 0.35); }
+.radio-card-body { display: flex; gap: 14px; align-items: flex-start; }
+.radio-cover {
+  width: 92px;
+  height: 92px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.radio-cover-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rose);
+  background: rgba(255, 93, 143, 0.12);
+  font-size: 30px;
+}
+.radio-card-main { min-width: 0; flex: 1; }
+.radio-card-main h3 { margin: 8px 0 2px; }
+.radio-dedication {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 6px 0;
+}
+.radio-actions { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .radio-card-body { flex-direction: column; }
+  .radio-cover { width: 100%; height: 150px; }
+}
+
 .empty {
   text-align: center;
   color: var(--muted);

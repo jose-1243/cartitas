@@ -32,6 +32,23 @@ no integra Firebase directamente: solo recibe el FCM y sincroniza el buzón.
 8. Desplegá la Edge Function `beta-photo` con el mismo secreto `FIREBASE_SERVICE_ACCOUNT_JSON`
    que usa `send-letter-notification` y el secreto `FIREBASE_PROJECT_NUMBER` con el número
    de proyecto de Firebase (`267720222602`).
+9. **Radio Cachetoncita**: ejecutá [`../supabase/radio.sql`](../supabase/radio.sql) (crea la sesión
+   compartida, la cola, Realtime y las funciones de invitar/aceptar). Después desplegá
+   `radio-search` y `radio-invite`:
+
+   ```powershell
+   supabase functions deploy radio-search radio-invite
+   ```
+
+   La búsqueda por nombre funciona sin configurar nada (usa la búsqueda pública de
+   YouTube). Si además querés usar la API oficial, creá una clave gratuita de
+   **YouTube Data API v3** en Google Cloud y guardala como secreto del servidor:
+
+   ```powershell
+   supabase secrets set YOUTUBE_API_KEY=...
+   ```
+
+   La clave nunca va al APK ni al panel, y no es obligatoria.
 
 ## 2. Configurar el panel
 
@@ -77,7 +94,11 @@ versión anterior), hacé una recarga forzada (Ctrl+Shift+R) y, si está publica
 ## 4. Flujo de uso
 
 1. **Dispositivos**: abrí la app Android con conexión; va a registrarse como pendiente.
-   Aprobá el teléfono desde el panel.
+   Aprobá el teléfono desde el panel. Cada instalación nueva crea una fila propia, así que
+   después de varias pruebas vas a ver aparatos viejos: usá **Borrar** para sacarlos de la
+   lista (deja de recibir cartas y pedidos de foto; no toca las cartas ya enviadas).
+   El borrado pasa por la función `beta-photo` (`x-action: delete-device`), que usa la
+   service role, así que no necesita políticas nuevas en la tabla.
 2. **Nueva carta**: escribí título, asunto y contenido. Podés adjuntar una imagen
    (máx. 12 MB) y un audio (máx. 24 MB).
 3. **Guardar** deja la carta en el estado elegido. **Publicar** la deja visible en el
@@ -103,7 +124,25 @@ volver a abrirla.
 > El panel no tiene login: cualquiera con la URL y la publishable key puede editar estas
 > cartas. El texto de los días no publicados también queda legible con esa clave.
 
-## 6. Fotos en la beta
+## 6. Radio Cachetoncita
+
+La pestaña **Radio** es la consola de la emisora compartida de ustedes dos. Muestra en
+vivo la sesión (apagada, invitación enviada, EN VIVO), quién está conectado, la canción
+que suena y la cola completa.
+
+- **Agregar canción**: pegá el enlace, tocá **Verificar** (consulta el `oEmbed` oficial de
+  YouTube y completa título, artista y portada) y guardá en la cola.
+- **Poner ahora**: cambia la canción en los dos teléfonos, pero solo si la radio está
+  EN VIVO. Si está apagada, la canción espera en la cola.
+- **Editar**: abre la canción en el formulario para corregir título, dedicatoria, categoría
+  o portada.
+- **Terminar sesión**: apaga la radio para los dos y marca lo que sonaba como “ya sonó”.
+
+La cola usa Realtime: lo que cambies acá aparece en el teléfono sin recargar la app.
+
+Detalle completo del diseño y las limitaciones de YouTube: [`../docs/RADIO.md`](../docs/RADIO.md).
+
+## 7. Fotos en la beta
 
 En **Dispositivos**, aprobá el teléfono y tocá **Autorizar foto**. Después, en **Fotos**,
 elegí ese dispositivo y tocá **Pedir foto**. La beta abre la cámara, muestra el aviso
@@ -114,7 +153,7 @@ La notificación se cancela al subir la foto o, como máximo, 10 segundos despu�
 El envío FCM usa `FIREBASE_PROJECT_NUMBER` porque el ID alfanumérico del service account
 (`jose-469912`) devuelve `PERMISSION_DENIED`; el número correcto es `267720222602`.
 
-## 7. Cómo llega el aviso al celular
+## 8. Cómo llega el aviso al celular
 
 El panel llama a `supabase.functions.invoke("send-letter-notification", ...)` justo
 después de publicar. La Edge Function usa el service account de Firebase guardado en
@@ -132,7 +171,7 @@ Consecuencias prácticas:
 - Hace falta el permiso de notificaciones y un dispositivo aprobado con token FCM.
 - La notificación nunca incluye el contenido: solo título, asunto y `letter_id`.
 
-## 8. Programación automática
+## 9. Programación automática
 
 En **Database → Extensions** habilitá `pg_cron` y `pg_net`, y después, en el SQL Editor
 (reemplazá `<PROJECT_REF>` y `<CRON_SECRET>`):
@@ -164,12 +203,11 @@ cron que solo llamaba a `publish_due_letters()`, reemplazalo con este. Para revi
 select jobid, jobname, schedule, active from cron.job;
 ```
 
-## 9. Seguridad
+## 10. Seguridad
 
-- Sin login, `anon` puede leer/escribir cartas y los días del calendario (políticas
-  `open_panel_*`). Es una
-  decisión consciente para este panel: la URL y la publishable key deben tratarse
-  como secretas.
+- Sin login, `anon` puede leer/escribir cartas, los días del calendario y la cola de la
+  radio (políticas `open_panel_*` y `radio_*`). Es una decisión consciente para este panel:
+  la URL y la publishable key deben tratarse como secretas.
 - `anon` también puede ejecutar `publish_due_letters()`, que solo publica cartas cuya
   `scheduled_at` ya pasó.
 - Las destinatarias solo ven cartas `published` dirigidas a ellas (o globales) y solo

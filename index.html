@@ -38,6 +38,7 @@
       <button class="tab is-active" data-tab="letters" type="button">Cartas</button>
       <button class="tab" data-tab="editor" type="button">Nueva carta</button>
       <button class="tab" data-tab="calendar" type="button">Calendario</button>
+      <button class="tab" data-tab="radio" type="button">Radio</button>
       <button class="tab" data-tab="devices" type="button">Dispositivos</button>
       <button class="tab" data-tab="photos" type="button">Fotos</button>
     </nav>
@@ -217,11 +218,100 @@
         </form>
       </section>
 
+      <section id="tab-radio" class="tab-panel hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Radio Cachetoncita 📻</h2>
+            <p class="muted tiny">Una sola emisora para los dos. La cola y la sesión se actualizan al instante en los teléfonos.</p>
+          </div>
+          <div class="row">
+            <button id="refresh-radio" class="btn btn-ghost" type="button">Actualizar</button>
+            <button id="end-radio" class="btn btn-danger" type="button">Terminar sesión</button>
+          </div>
+        </div>
+
+        <div id="radio-session" class="card pixel-frame radio-session">
+          <span class="badge">Cargando la sesión…</span>
+        </div>
+
+        <div class="editor-grid radio-grid">
+          <form id="radio-form" class="stack card pixel-frame" novalidate>
+            <input type="hidden" id="radio-id" />
+            <h3 id="radio-form-title">Agregar canción</h3>
+
+            <label>
+              <span>Enlace de YouTube</span>
+              <div class="row">
+                <input id="radio-link" class="input" placeholder="https://www.youtube.com/watch?v=…" />
+                <button id="radio-verify" class="btn btn-ghost" type="button">Verificar</button>
+              </div>
+              <span id="radio-link-status" class="tiny muted">Pegá el enlace y verificamos el ID antes de guardar.</span>
+            </label>
+
+            <label>
+              <span>Título</span>
+              <input id="radio-title" class="input" maxlength="200" required placeholder="Stand by Me" />
+            </label>
+
+            <label>
+              <span>Artista</span>
+              <input id="radio-artist" class="input" maxlength="160" placeholder="Ben E. King" />
+            </label>
+
+            <label>
+              <span>Dedicatoria</span>
+              <textarea id="radio-dedication" class="input textarea" rows="7" maxlength="2000" placeholder="Hay canciones que parecen decir cosas que a veces uno no sabe cómo explicar…"></textarea>
+              <span class="tiny muted"><span id="radio-dedication-count">0</span> / 2000</span>
+            </label>
+
+            <div class="grid-2">
+              <label>
+                <span>Categoría</span>
+                <select id="radio-category" class="input">
+                  <option value="para_mi_cachetoncita">Para mi cachetoncita</option>
+                  <option value="cuando_me_extranes">Cuando me extrañes</option>
+                  <option value="para_sonreir">Para sonreír</option>
+                  <option value="nuestra_coleccion">Nuestra colección</option>
+                  <option value="canciones_sorpresa">Canciones sorpresa</option>
+                  <option value="especial_de_medianoche">Especial de medianoche</option>
+                </select>
+              </label>
+              <label>
+                <span>Portada (opcional)</span>
+                <input id="radio-cover" class="input" placeholder="https://…" />
+              </label>
+            </div>
+
+            <div class="editor-actions">
+              <button id="radio-save" class="btn btn-primary" type="submit">Agregar a la cola</button>
+              <button id="radio-play-now" class="btn btn-gold" type="button">Poner ahora</button>
+              <button id="radio-cancel" class="btn btn-ghost hidden" type="button">Cancelar edición</button>
+            </div>
+            <p id="radio-status" class="tiny muted"></p>
+            <p id="radio-error" class="form-error hidden"></p>
+          </form>
+
+          <aside class="stack">
+            <div class="card pixel-frame radio-preview">
+              <p class="eyebrow">Vista previa</p>
+              <img id="radio-preview-cover" class="radio-preview-cover hidden" alt="Portada de la canción" />
+              <h3 id="radio-preview-title">La próxima canción</h3>
+              <p id="radio-preview-artist" class="tiny muted">Artista</p>
+              <p id="radio-preview-dedication" class="preview-content">La dedicatoria se va a ver acá.</p>
+            </div>
+          </aside>
+        </div>
+
+        <h3 class="radio-list-title">Cola compartida</h3>
+        <div id="radio-list" class="letters-list"></div>
+        <p id="radio-empty" class="empty hidden">La cola está vacía. Agregá la primera canción ❤️</p>
+      </section>
+
       <section id="tab-devices" class="tab-panel hidden">
         <div class="panel-head">
           <div>
             <h2>Dispositivos</h2>
-            <p class="muted tiny">Aprobá el teléfono de la destinataria para que pueda recibir y abrir cartas.</p>
+            <p class="muted tiny">Aprobá el teléfono de la destinataria para que pueda recibir y abrir cartas. Si hiciste pruebas y quedaron aparatos viejos, usá <strong>Borrar</strong>.</p>
           </div>
           <button id="refresh-devices" class="btn btn-ghost" type="button">Actualizar</button>
         </div>
@@ -249,6 +339,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js?v=20261128"></script>
-  <script src="app.js?v=20261201a"></script>
+  <script src="app.js?v=20261201c"></script>
 </body>
 </html>

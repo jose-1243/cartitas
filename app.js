@@ -23,6 +23,13 @@
   let removeExistingAudio = false;
   let calendarDays = new Map();
   let calendarEditingDay = null;
+  let radioTracks = [];
+  let radioSession = null;
+  let radioProfiles = new Map();
+  let radioEditingId = null;
+  let radioVerifiedVideoId = "";
+  let radioRealtime = null;
+  let radioRefreshTimer = null;
   let toastTimer = null;
 
   const els = {};
@@ -111,6 +118,33 @@
     els.refreshPhotos = $("#refresh-photos");
     els.photosList = $("#photos-list");
     els.photosEmpty = $("#photos-empty");
+    els.tabRadio = $("#tab-radio");
+    els.refreshRadio = $("#refresh-radio");
+    els.endRadio = $("#end-radio");
+    els.radioSession = $("#radio-session");
+    els.radioForm = $("#radio-form");
+    els.radioFormTitle = $("#radio-form-title");
+    els.radioId = $("#radio-id");
+    els.radioLink = $("#radio-link");
+    els.radioVerify = $("#radio-verify");
+    els.radioLinkStatus = $("#radio-link-status");
+    els.radioTitle = $("#radio-title");
+    els.radioArtist = $("#radio-artist");
+    els.radioDedication = $("#radio-dedication");
+    els.radioDedicationCount = $("#radio-dedication-count");
+    els.radioCategory = $("#radio-category");
+    els.radioCover = $("#radio-cover");
+    els.radioSave = $("#radio-save");
+    els.radioPlayNow = $("#radio-play-now");
+    els.radioCancel = $("#radio-cancel");
+    els.radioStatus = $("#radio-status");
+    els.radioError = $("#radio-error");
+    els.radioList = $("#radio-list");
+    els.radioEmpty = $("#radio-empty");
+    els.radioPreviewCover = $("#radio-preview-cover");
+    els.radioPreviewTitle = $("#radio-preview-title");
+    els.radioPreviewArtist = $("#radio-preview-artist");
+    els.radioPreviewDedication = $("#radio-preview-dedication");
     els.toast = $("#toast");
   }
 
@@ -133,6 +167,27 @@
     els.refreshDevices.addEventListener("click", () => void loadDevices());
     els.refreshPhotos.addEventListener("click", () => void loadPhotos());
     els.photoRequestBtn.addEventListener("click", () => void requestPhoto());
+    els.refreshRadio.addEventListener("click", () => void loadRadio());
+    els.endRadio.addEventListener("click", () => void endRadioSession());
+    els.radioVerify.addEventListener("click", () => void verifyRadioLink());
+    els.radioList.addEventListener("click", onRadioListClick);
+    els.radioForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveRadioTrack(false);
+    });
+    els.radioPlayNow.addEventListener("click", () => void saveRadioTrack(true));
+    els.radioCancel.addEventListener("click", resetRadioForm);
+    els.radioLink.addEventListener("input", () => {
+      radioVerifiedVideoId = "";
+      els.radioLinkStatus.textContent = "Pegá el enlace y verificamos el ID antes de guardar.";
+    });
+    els.radioDedication.addEventListener("input", () => {
+      els.radioDedicationCount.textContent = String(els.radioDedication.value.length);
+      updateRadioPreview();
+    });
+    [els.radioTitle, els.radioArtist, els.radioCover].forEach((input) =>
+      input.addEventListener("input", updateRadioPreview)
+    );
     els.newLetterBtn.addEventListener("click", () => openEditor(null));
     els.editorBack.addEventListener("click", () => switchTab("letters"));
     els.lettersFilter.addEventListener("change", renderLetters);
@@ -180,16 +235,19 @@
     els.tabLetters.classList.toggle("hidden", name !== "letters");
     els.tabEditor.classList.toggle("hidden", name !== "editor");
     els.tabCalendar.classList.toggle("hidden", name !== "calendar");
+    els.tabRadio.classList.toggle("hidden", name !== "radio");
     els.tabDevices.classList.toggle("hidden", name !== "devices");
     els.tabPhotos.classList.toggle("hidden", name !== "photos");
     if (name === "letters") void loadLetters();
     if (name === "calendar") void loadCalendar();
+    if (name === "radio") void loadRadio();
     if (name === "devices") void loadDevices();
     if (name === "photos") void loadPhotos();
   }
 
   async function loadAll() {
-    await Promise.all([loadLetters(), loadDevices(), loadPhotos()]);
+    await Promise.all([loadLetters(), loadDevices(), loadPhotos(), loadRadio()]);
+    subscribeRadio();
   }
 
   // ---------------------------------------------------------
@@ -886,12 +944,41 @@
             ${approved ? "" : "disabled"}>
             ${photoAllowed ? "Quitar foto" : "Autorizar foto"}
           </button>
+          <button class="btn btn-danger" type="button"
+            data-delete-device-id="${escapeAttr(device.id)}"
+            data-delete-device-name="${escapeAttr(device.device_name || "Dispositivo sin nombre")}">
+            Borrar
+          </button>
         </div>
       </article>
     `;
   }
 
   async function onDeviceListClick(event) {
+    const deleteButton = event.target.closest("[data-delete-device-id]");
+    if (deleteButton) {
+      const name = deleteButton.dataset.deleteDeviceName || "este dispositivo";
+      if (
+        !window.confirm(
+          `¿Borrar "${name}"?\n\nSe va a quitar de la lista y va a dejar de recibir cartas y pedidos de foto hasta que la app se vuelva a registrar. No se puede deshacer.`
+        )
+      ) {
+        return;
+      }
+      deleteButton.disabled = true;
+      try {
+        await callBetaPhoto("delete-device", { device_id: deleteButton.dataset.deleteDeviceId });
+      } catch (error) {
+        deleteButton.disabled = false;
+        handleDataError(error, "No pudimos borrar el dispositivo.");
+        return;
+      }
+      deleteButton.disabled = false;
+      showToast("Dispositivo borrado.");
+      await loadDevices();
+      return;
+    }
+
     const photoButton = event.target.closest("[data-photo-device-id]");
     if (photoButton) {
       photoButton.disabled = true;
@@ -1090,6 +1177,443 @@
   function clearEditorError() {
     els.editorError.textContent = "";
     els.editorError.classList.add("hidden");
+  }
+
+  // ---------------------------------------------------------
+  // Radio Cachetoncita
+  // ---------------------------------------------------------
+  const RADIO_CATEGORIES = {
+    para_mi_cachetoncita: "Para mi cachetoncita",
+    cuando_me_extranes: "Cuando me extrañes",
+    para_sonreir: "Para sonreír",
+    nuestra_coleccion: "Nuestra colección",
+    canciones_sorpresa: "Canciones sorpresa",
+    especial_de_medianoche: "Especial de medianoche"
+  };
+
+  const RADIO_STATUS = {
+    idle: "Radio apagada",
+    invited: "Invitación enviada",
+    live: "EN VIVO",
+    ended: "Sesión terminada"
+  };
+
+  async function loadRadio() {
+    const [tracksResult, sessionResult, profilesResult] = await Promise.all([
+      supabase
+        .from("radio_tracks")
+        .select("id,youtube_video_id,youtube_url,title,artist,cover_url,dedication,category,added_by,added_by_name,status,played_at,created_at,updated_at")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("radio_session")
+        .select("status,invited_by,invited_user,host_user,guest_user,invite_expires_at,current_track_id,playback_started_at,is_paused,position_ms,updated_at")
+        .eq("id", 1)
+        .maybeSingle(),
+      supabase.from("radio_profiles").select("user_id,display_name,fcm_token")
+    ]);
+
+    if (tracksResult.error) {
+      handleDataError(tracksResult.error, "No pudimos cargar la radio.");
+      if (isMissingSchema(tracksResult.error)) {
+        els.setupBanner.classList.remove("hidden");
+        els.setupBannerText.textContent =
+          "Falta la radio: aplicá supabase/radio.sql en el SQL Editor y desplegá las funciones radio-search y radio-invite.";
+      }
+      radioTracks = [];
+    } else {
+      radioTracks = tracksResult.data || [];
+    }
+
+    radioSession = sessionResult.error ? null : sessionResult.data;
+    radioProfiles = new Map(
+      (profilesResult.data || []).map((row) => [row.user_id, row.display_name || "Alguien"])
+    );
+
+    renderRadioSession();
+    renderRadioTracks();
+  }
+
+  function subscribeRadio() {
+    if (radioRealtime) return;
+    radioRealtime = supabase
+      .channel("panel-radio")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "radio_tracks" },
+        scheduleRadioRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "radio_session" },
+        scheduleRadioRefresh
+      )
+      .subscribe();
+  }
+
+  function scheduleRadioRefresh() {
+    clearTimeout(radioRefreshTimer);
+    radioRefreshTimer = setTimeout(() => void loadRadio(), 700);
+  }
+
+  function radioPersonName(userId) {
+    if (!userId) return null;
+    return radioProfiles.get(userId) || `Dispositivo ${shortId(userId)}`;
+  }
+
+  function renderRadioSession() {
+    const session = radioSession;
+    if (!session) {
+      els.radioSession.innerHTML = '<span class="badge">Sin sesión</span>';
+      return;
+    }
+    const status = session.status || "idle";
+    const current = radioTracks.find((track) => track.id === session.current_track_id);
+    const host = radioPersonName(session.host_user);
+    const guest = radioPersonName(session.guest_user);
+    const live = status === "live";
+    const parts = [];
+
+    if (live && current) {
+      parts.push(`
+        <div class="radio-live-track">
+          <span class="radio-equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <div>
+            <p class="tiny muted">Sonando ahora</p>
+            <h3>${escapeHtml(current.title)}</h3>
+            <p class="tiny muted">${escapeHtml(current.artist || "")}${current.added_by_name ? ` · la puso ${escapeHtml(current.added_by_name)}` : ""}</p>
+          </div>
+        </div>
+      `);
+    }
+
+    const people = [host, guest].filter(Boolean).join(" y ");
+    els.radioSession.innerHTML = `
+      <div class="row radio-session-head">
+        <span class="badge ${live ? "badge-live" : ""}">${live ? "● " : ""}${escapeHtml(RADIO_STATUS[status] || status)}</span>
+        ${people ? `<span class="tiny muted">${escapeHtml(people)}</span>` : ""}
+        ${session.is_paused ? '<span class="badge">Pausada</span>' : ""}
+        <span class="tiny muted right">Actualizada ${escapeHtml(formatDate(session.updated_at))}</span>
+      </div>
+      ${parts.join("")}
+    `;
+  }
+
+  function renderRadioTracks() {
+    els.radioEmpty.classList.toggle("hidden", radioTracks.length > 0);
+    const ordered = [...radioTracks].sort((a, b) => {
+      const rank = (track) => (track.status === "playing" ? 0 : track.status === "queued" ? 1 : 2);
+      return rank(a) - rank(b) || new Date(a.created_at) - new Date(b.created_at);
+    });
+
+    els.radioList.innerHTML = ordered
+      .map((track) => {
+        const cover = track.cover_url
+          ? `<img class="radio-cover" src="${escapeAttr(track.cover_url)}" alt="" loading="lazy" />`
+          : '<div class="radio-cover radio-cover-empty">♫</div>';
+        const state =
+          track.status === "playing"
+            ? '<span class="badge badge-live">Sonando</span>'
+            : track.status === "played"
+              ? '<span class="badge">Ya sonó</span>'
+              : '<span class="badge">En cola</span>';
+        return `
+          <article class="letter-card radio-card" data-radio-track="${escapeAttr(track.id)}">
+            <div class="radio-card-body">
+              ${cover}
+              <div class="radio-card-main">
+                <div class="row">${state}<span class="badge">${escapeHtml(RADIO_CATEGORIES[track.category] || track.category)}</span></div>
+                <h3>${escapeHtml(track.title)}</h3>
+                <p class="subject">${escapeHtml(track.artist || "")}</p>
+                ${track.dedication ? `<p class="tiny muted radio-dedication">${escapeHtml(track.dedication)}</p>` : ""}
+                <div class="meta">
+                  <span class="tiny muted">La puso ${escapeHtml(track.added_by_name || "alguien")} · ${escapeHtml(formatDate(track.created_at))}</span>
+                </div>
+              </div>
+            </div>
+            <div class="row radio-actions">
+              ${track.status === "queued" ? `<button class="btn btn-ghost btn-mini" type="button" data-radio-play="${escapeAttr(track.id)}">Poner ahora</button>` : ""}
+              <button class="btn btn-ghost btn-mini" type="button" data-radio-edit="${escapeAttr(track.id)}">Editar</button>
+              ${track.status === "queued" ? `<button class="btn btn-danger btn-mini" type="button" data-radio-remove="${escapeAttr(track.id)}">Quitar</button>` : ""}
+              <a class="btn btn-ghost btn-mini" href="${escapeAttr(track.youtube_url)}" target="_blank" rel="noreferrer">YouTube</a>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function onRadioListClick(event) {
+    const playId = event.target.closest("[data-radio-play]")?.dataset.radioPlay;
+    if (playId) {
+      const track = radioTracks.find((item) => item.id === playId);
+      if (track) void playRadioTrack(track);
+      return;
+    }
+    const editId = event.target.closest("[data-radio-edit]")?.dataset.radioEdit;
+    if (editId) {
+      const track = radioTracks.find((item) => item.id === editId);
+      if (track) openRadioEditor(track);
+      return;
+    }
+    const removeId = event.target.closest("[data-radio-remove]")?.dataset.radioRemove;
+    if (removeId) void removeRadioTrack(removeId);
+  }
+
+  function openRadioEditor(track) {
+    radioEditingId = track.id;
+    radioVerifiedVideoId = track.youtube_video_id;
+    els.radioId.value = track.id;
+    els.radioFormTitle.textContent = "Editar canción";
+    els.radioLink.value = track.youtube_url;
+    els.radioTitle.value = track.title;
+    els.radioArtist.value = track.artist || "";
+    els.radioDedication.value = track.dedication || "";
+    els.radioCategory.value = track.category || "para_mi_cachetoncita";
+    els.radioCover.value = track.cover_url || "";
+    els.radioDedicationCount.textContent = String(els.radioDedication.value.length);
+    els.radioLinkStatus.textContent = `ID verificado: ${track.youtube_video_id}`;
+    els.radioCancel.classList.remove("hidden");
+    els.radioStatus.textContent = track.status === "playing" ? "Esta canción está sonando ahora." : "";
+    clearRadioError();
+    updateRadioPreview();
+    els.radioForm.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function resetRadioForm() {
+    radioEditingId = null;
+    radioVerifiedVideoId = "";
+    els.radioId.value = "";
+    els.radioFormTitle.textContent = "Agregar canción";
+    els.radioForm.reset();
+    els.radioDedicationCount.textContent = "0";
+    els.radioLinkStatus.textContent = "Pegá el enlace y verificamos el ID antes de guardar.";
+    els.radioCancel.classList.add("hidden");
+    els.radioStatus.textContent = "";
+    clearRadioError();
+    updateRadioPreview();
+  }
+
+  function updateRadioPreview() {
+    const cover = els.radioCover.value.trim() || (radioVerifiedVideoId ? `https://i.ytimg.com/vi/${radioVerifiedVideoId}/hqdefault.jpg` : "");
+    els.radioPreviewTitle.textContent = els.radioTitle.value.trim() || "La próxima canción";
+    els.radioPreviewArtist.textContent = els.radioArtist.value.trim() || "Artista";
+    els.radioPreviewDedication.textContent =
+      els.radioDedication.value.trim() || "La dedicatoria se va a ver acá.";
+    if (cover) {
+      els.radioPreviewCover.src = cover;
+      els.radioPreviewCover.classList.remove("hidden");
+    } else {
+      els.radioPreviewCover.classList.add("hidden");
+      els.radioPreviewCover.removeAttribute("src");
+    }
+  }
+
+  async function verifyRadioLink() {
+    clearRadioError();
+    const videoId = parseYouTubeId(els.radioLink.value);
+    if (!videoId) {
+      return radioError("Ese enlace no parece un video de YouTube.");
+    }
+    els.radioVerify.disabled = true;
+    els.radioLinkStatus.textContent = "Verificando en YouTube…";
+    try {
+      const response = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
+      );
+      if (!response.ok) {
+        els.radioLinkStatus.textContent = "No se pudo verificar.";
+        return radioError("Ese video no existe, es privado o no permite inserción.");
+      }
+      const data = await response.json();
+      radioVerifiedVideoId = videoId;
+      if (!els.radioTitle.value.trim()) els.radioTitle.value = data.title || "";
+      if (!els.radioArtist.value.trim()) els.radioArtist.value = data.author_name || "";
+      if (!els.radioCover.value.trim() && data.thumbnail_url) els.radioCover.value = data.thumbnail_url;
+      els.radioLinkStatus.textContent = `ID verificado: ${videoId}`;
+      updateRadioPreview();
+      showToast("Enlace verificado. Se puede insertar en la app.");
+    } catch (error) {
+      els.radioLinkStatus.textContent = "No se pudo verificar.";
+      radioError(error?.message || "No pudimos verificar el enlace.");
+    } finally {
+      els.radioVerify.disabled = false;
+    }
+  }
+
+  async function saveRadioTrack(playNow) {
+    clearRadioError();
+    const videoId = radioVerifiedVideoId || parseYouTubeId(els.radioLink.value);
+    const title = els.radioTitle.value.trim();
+    if (!videoId) return radioError("Verificá el enlace de YouTube primero.");
+    if (!title) return radioError("La canción necesita un título.");
+
+    const payload = {
+      youtube_video_id: videoId,
+      youtube_url: `https://www.youtube.com/watch?v=${videoId}`,
+      title,
+      artist: els.radioArtist.value.trim(),
+      cover_url: els.radioCover.value.trim() || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      dedication: els.radioDedication.value.trim(),
+      category: els.radioCategory.value,
+      added_by_name: "Panel"
+    };
+
+    els.radioSave.disabled = true;
+    els.radioPlayNow.disabled = true;
+    try {
+      let trackId = radioEditingId;
+      if (radioEditingId) {
+        const { error } = await supabase.from("radio_tracks").update(payload).eq("id", radioEditingId);
+        if (error) {
+          handleDataError(error, "No pudimos guardar la canción.");
+          return;
+        }
+      } else {
+        const { data, error } = await supabase
+          .from("radio_tracks")
+          .insert({ ...payload, status: "queued" })
+          .select("id")
+          .maybeSingle();
+        if (error) {
+          handleDataError(error, "No pudimos agregar la canción.");
+          return;
+        }
+        trackId = data?.id || null;
+      }
+
+      if (playNow && trackId) {
+        const saved = { ...payload, id: trackId };
+        await playRadioTrack(saved, radioEditingId ? radioTracks.find((item) => item.id === trackId) : null);
+      }
+
+      resetRadioForm();
+      await loadRadio();
+      showToast(
+        playNow
+          ? "Canción guardada. La radio la pone al frente."
+          : "Canción en la cola. La app la ve al instante."
+      );
+    } catch (error) {
+      radioError(error?.message || "No pudimos guardar la canción.");
+    } finally {
+      els.radioSave.disabled = false;
+      els.radioPlayNow.disabled = false;
+    }
+  }
+
+  async function playRadioTrack(track) {
+    if (!radioSession || radioSession.status !== "live") {
+      showToast("La radio no está en vivo. La canción queda en la cola hasta que acepten la invitación.");
+      return;
+    }
+    const now = new Date().toISOString();
+    const { error: playingError } = await supabase
+      .from("radio_tracks")
+      .update({ status: "played", played_at: now, updated_at: now })
+      .eq("status", "playing");
+    if (playingError) {
+      handleDataError(playingError, "No pudimos cambiar la canción.");
+      return;
+    }
+    const { error: trackError } = await supabase
+      .from("radio_tracks")
+      .update({ status: "playing", played_at: null, updated_at: now })
+      .eq("id", track.id);
+    if (trackError) {
+      handleDataError(trackError, "No pudimos poner la canción.");
+      return;
+    }
+    const { error: sessionError } = await supabase
+      .from("radio_session")
+      .update({
+        current_track_id: track.id,
+        playback_started_at: now,
+        is_paused: false,
+        paused_at: null,
+        position_ms: 0,
+        updated_at: now
+      })
+      .eq("id", 1);
+    if (sessionError) {
+      handleDataError(sessionError, "No pudimos actualizar la radio.");
+      return;
+    }
+    await loadRadio();
+    showToast("La canción va al frente de la radio.");
+  }
+
+  async function removeRadioTrack(trackId) {
+    if (!window.confirm("¿Quitar esta canción de la cola?")) return;
+    const { error } = await supabase.from("radio_tracks").delete().eq("id", trackId);
+    if (error) {
+      handleDataError(error, "No pudimos quitar la canción.");
+      return;
+    }
+    await loadRadio();
+    showToast("Canción quitada de la cola.");
+  }
+
+  async function endRadioSession() {
+    if (!window.confirm("¿Apagar la radio para los dos?")) return;
+    const now = new Date().toISOString();
+    const { error } = await supabase
+      .from("radio_session")
+      .update({
+        status: "idle",
+        invited_by: null,
+        invited_user: null,
+        invite_expires_at: null,
+        current_track_id: null,
+        playback_started_at: null,
+        is_paused: false,
+        paused_at: null,
+        position_ms: 0,
+        ended_at: now,
+        updated_at: now
+      })
+      .eq("id", 1);
+    if (error) {
+      handleDataError(error, "No pudimos apagar la radio.");
+      return;
+    }
+    await supabase
+      .from("radio_tracks")
+      .update({ status: "played", played_at: now, updated_at: now })
+      .eq("status", "playing");
+    await loadRadio();
+    showToast("Radio apagada para los dos.");
+  }
+
+  function parseYouTubeId(input) {
+    const raw = String(input || "").trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+    try {
+      const url = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
+      const host = url.hostname.replace(/^www\./, "");
+      if (host === "youtu.be") {
+        const id = url.pathname.split("/").filter(Boolean)[0] || "";
+        return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : "";
+      }
+      if (!host.endsWith("youtube.com") && !host.endsWith("youtube-nocookie.com")) return "";
+      const fromQuery = url.searchParams.get("v");
+      if (fromQuery && /^[A-Za-z0-9_-]{11}$/.test(fromQuery)) return fromQuery;
+      const parts = url.pathname.split("/").filter(Boolean);
+      const marker = parts.findIndex((part) => ["embed", "shorts", "live", "v"].includes(part));
+      const candidate = marker >= 0 ? parts[marker + 1] || "" : "";
+      return /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function radioError(message) {
+    els.radioError.textContent = message;
+    els.radioError.classList.remove("hidden");
+  }
+
+  function clearRadioError() {
+    els.radioError.textContent = "";
+    els.radioError.classList.add("hidden");
   }
 
   function handleDataError(error, fallback) {
